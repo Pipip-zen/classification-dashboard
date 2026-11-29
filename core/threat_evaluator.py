@@ -111,6 +111,76 @@ class ThreatEvaluator:
     ROV_ALLOWED_CLASSES: Set[int] = {4, 5, 6, 7}
     DRONE_ALLOWED_CLASSES: Set[int] = {0, 1, 2, 3}
 
+    # Taksonomi tambahan untuk model multi-stage (Plat Warna + Nomor & Cardboard Gun)
+    AUX_TAXONOMY = {
+        100: {
+            "name": "plat_hijau",
+            "display": "Tim Hijau",
+            "domain": "Land",
+            "allowed_modes": {"drone", "all"},
+            "threat": "HAZARD",
+            "threat_label": "Target Tim Hijau (Hazard)",
+            "color_bgr": (94, 197, 34),
+            "color_hex": "#22C55E",
+            "ref_width_m": 0.35,
+        },
+        101: {
+            "name": "plat_merah",
+            "display": "Tim Merah",
+            "domain": "Land",
+            "allowed_modes": {"drone", "all"},
+            "threat": "HAZARD",
+            "threat_label": "Target Tim Merah (Hazard)",
+            "color_bgr": (48, 59, 255),
+            "color_hex": "#FF3B30",
+            "ref_width_m": 0.35,
+        },
+        102: {
+            "name": "plat_biru",
+            "display": "Tim Biru",
+            "domain": "Land",
+            "allowed_modes": {"drone", "all"},
+            "threat": "HAZARD",
+            "threat_label": "Target Tim Biru (Hazard)",
+            "color_bgr": (246, 130, 59),
+            "color_hex": "#3B82F6",
+            "ref_width_m": 0.35,
+        },
+        103: {
+            "name": "plat_hitam",
+            "display": "Tim Hitam",
+            "domain": "Land",
+            "allowed_modes": {"drone", "all"},
+            "threat": "HAZARD",
+            "threat_label": "Target Tim Hitam (Hazard)",
+            "color_bgr": (184, 163, 148),
+            "color_hex": "#94A3B8",
+            "ref_width_m": 0.35,
+        },
+        104: {
+            "name": "cardboard_gun",
+            "display": "Cardboard Gun",
+            "domain": "Land",
+            "allowed_modes": {"drone", "all"},
+            "threat": "HAZARD",
+            "threat_label": "Senjata Kardus (Hazard)",
+            "color_bgr": (0, 0, 255),
+            "color_hex": "#FF3B30",
+            "ref_width_m": 0.45,
+        },
+        105: {
+            "name": "cardboard_gun_phone",
+            "display": "Gun + Phone",
+            "domain": "Land",
+            "allowed_modes": {"drone", "all"},
+            "threat": "HAZARD",
+            "threat_label": "Senjata + HP (Hazard)",
+            "color_bgr": (0, 0, 255),
+            "color_hex": "#FF3B30",
+            "ref_width_m": 0.45,
+        },
+    }
+
     @classmethod
     def sanitize_underwater_target(
         cls,
@@ -210,24 +280,28 @@ class ThreatEvaluator:
 
     @classmethod
     def get_info_by_class_id(cls, class_id: int) -> Dict[str, Any]:
-        return cls.TAXONOMY.get(
-            class_id,
-            {
-                "name": f"target_{class_id}",
-                "display": f"Target ({class_id})",
-                "domain": "Unknown",
-                "allowed_modes": {"all"},
-                "threat": "UNKNOWN",
-                "threat_label": "Tidak Terdefinisi",
-                "color_bgr": (255, 255, 0),
-                "color_hex": "#FFCC00",
-                "ref_width_m": 1.0
-            }
-        )
+        if class_id in cls.TAXONOMY:
+            return cls.TAXONOMY[class_id]
+        if class_id in cls.AUX_TAXONOMY:
+            return cls.AUX_TAXONOMY[class_id]
+        return {
+            "name": f"target_{class_id}",
+            "display": f"Target ({class_id})",
+            "domain": "Unknown",
+            "allowed_modes": {"all"},
+            "threat": "UNKNOWN",
+            "threat_label": "Tidak Terdefinisi",
+            "color_bgr": (255, 255, 0),
+            "color_hex": "#FFCC00",
+            "ref_width_m": 1.0,
+        }
 
     @classmethod
     def get_info_by_name(cls, class_name: str) -> Dict[str, Any]:
-        for cid, info in cls.TAXONOMY.items():
+        for info in cls.TAXONOMY.values():
+            if info["name"] == class_name:
+                return info
+        for info in cls.AUX_TAXONOMY.values():
             if info["name"] == class_name:
                 return info
         return {

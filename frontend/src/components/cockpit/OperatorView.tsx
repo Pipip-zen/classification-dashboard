@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Lock,
   Upload,
+  ShieldAlert,
 } from 'lucide-react';
 import type { ChannelId, TelemetryData, VideoSourceOption } from '../../types';
 import { getOperatorSessionId, buildWsUrl } from '../../utils/session';
@@ -79,6 +80,7 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
   const [duskEnhancer, setDuskEnhancer] = useState<boolean>(false);
   const [reticleVisible, setReticleVisible] = useState<boolean>(true);
   const [labelsVisible, setLabelsVisible] = useState<boolean>(true);
+  const [tacticalAuxModels, setTacticalAuxModels] = useState<boolean>(true);
   const [compassVisible, setCompassVisible] = useState<boolean>(true);
   const [calibratingCompass, setCalibratingCompass] = useState<boolean>(false);
   const [manualOffset, setManualOffset] = useState<number>(0);
@@ -128,6 +130,7 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
         dusk_enhancer?: boolean;
         reticle_visible?: boolean;
         labels_visible?: boolean;
+        tactical_aux_models?: boolean;
       };
     }, usedPin?: string) => {
       if (data.success) {
@@ -140,6 +143,7 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
           setDuskEnhancer(data.channel.dusk_enhancer ?? false);
           setReticleVisible(data.channel.reticle_visible ?? true);
           setLabelsVisible(data.channel.labels_visible ?? true);
+          setTacticalAuxModels(data.channel.tactical_aux_models ?? true);
         }
       } else {
         setHasLock(false);
@@ -901,6 +905,28 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
             </div>
 
             <div className="space-y-2 pt-2 border-t border-slate-800">
+              {channelId === 'drone' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextVal = !tacticalAuxModels;
+                    setTacticalAuxModels(nextVal);
+                    updateChannelConfig({ tactical_aux_models: nextVal });
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded text-xs font-mono border transition-colors ${
+                    tacticalAuxModels
+                      ? 'bg-emerald-900/30 text-emerald-200 border-emerald-600/50'
+                      : 'bg-slate-950 text-slate-400 border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center space-x-2">
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Target Plat, Nomor &amp; Gun</span>
+                  </div>
+                  <span className="font-bold">{tacticalAuxModels ? 'ON' : 'OFF'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {

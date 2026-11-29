@@ -19,8 +19,9 @@ data/*.tar.gz
 !data/unified_dataset/data.yaml
 
 # MODEL WEIGHTS & TRAINING RUNS
-# Abaikan model run mentah dan bobot sementara, namun simpan bobot resmi best.pt
+# Abaikan model run mentah dan folder ekstrak sementara, simpan bobot resmi di models/
 models/tactical_yolo_run/
+models/raw_runs/
 yolov8n.pt
 yolov8n-oiv7.pt
 last.pt
@@ -28,6 +29,9 @@ last.pt
 *.onnx
 *.engine
 !models/best.pt
+!models/plat_best.pt
+!models/digit_best.pt
+!models/yolov4tiny/
 !models/.gitkeep
 
 # TRAINING OUTPUTS & LOGS (YOLO runs)

@@ -43,6 +43,7 @@ class ChannelState:
         self.reticle_visible: bool = True
         self.labels_visible: bool = True
         self.compact_hud: bool = False
+        self.tactical_aux_models: bool = True
 
         self.stream_active: bool = False
         self.source_type: str = "testbench"
@@ -190,6 +191,7 @@ class ChannelState:
             "dusk_enhancer": self.dusk_enhancer,
             "reticle_visible": self.reticle_visible,
             "labels_visible": self.labels_visible,
+            "tactical_aux_models": self.tactical_aux_models,
             "telemetry": self.latest_telemetry,
         }
 

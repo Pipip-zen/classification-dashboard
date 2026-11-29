@@ -11,6 +11,7 @@ interface TargetManifestPanelProps {
 }
 
 interface AggregatedTarget {
+  groupKey: string;
   class_id: number;
   display_name: string;
   threat: 'HAZARD' | 'NEUTRAL';
@@ -24,14 +25,16 @@ const THROTTLE_MS = 600;
 const HOLD_GRACE_MS = 1000;
 
 function aggregateByClass(detections: Detection[]): AggregatedTarget[] {
-  const grouped = new Map<number, AggregatedTarget>();
+  const grouped = new Map<string, AggregatedTarget>();
 
   for (const det of detections) {
-    const existing = grouped.get(det.class_id);
+    const groupKey = `${det.class_id}:${det.display_name}`;
+    const existing = grouped.get(groupKey);
     const dist = det.estimated_distance_m ?? null;
 
     if (!existing) {
-      grouped.set(det.class_id, {
+      grouped.set(groupKey, {
+        groupKey,
         class_id: det.class_id,
         display_name: det.display_name,
         threat: det.threat,
@@ -69,7 +72,7 @@ export const TargetManifestPanel: React.FC<TargetManifestPanelProps> = ({
 }) => {
   const [stableTargets, setStableTargets] = useState<AggregatedTarget[]>([]);
   const latestDetectionsRef = useRef<Detection[]>(telemetry.detections);
-  const heldTargetsRef = useRef<Map<number, { item: AggregatedTarget; lastSeenAt: number }>>(new Map());
+  const heldTargetsRef = useRef<Map<string, { item: AggregatedTarget; lastSeenAt: number }>>(new Map());
 
   useEffect(() => {
     latestDetectionsRef.current = telemetry.detections;
@@ -87,15 +90,15 @@ export const TargetManifestPanel: React.FC<TargetManifestPanelProps> = ({
       const freshGroups = aggregateByClass(latestDetectionsRef.current);
 
       for (const grp of freshGroups) {
-        heldTargetsRef.current.set(grp.class_id, { item: grp, lastSeenAt: now });
+        heldTargetsRef.current.set(grp.groupKey, { item: grp, lastSeenAt: now });
       }
 
       const nextList: AggregatedTarget[] = [];
-      for (const [cid, entry] of heldTargetsRef.current.entries()) {
+      for (const [gk, entry] of heldTargetsRef.current.entries()) {
         if (now - entry.lastSeenAt <= HOLD_GRACE_MS) {
           nextList.push(entry.item);
         } else {
-          heldTargetsRef.current.delete(cid);
+          heldTargetsRef.current.delete(gk);
         }
       }
 
@@ -173,7 +176,7 @@ export const TargetManifestPanel: React.FC<TargetManifestPanelProps> = ({
           ) : (
             visibleTargets.map((item) => (
               <div
-                key={item.class_id}
+                key={item.groupKey}
                 className="bg-slate-950 p-2 rounded border border-slate-800 flex items-center justify-between text-xs font-mono transition-colors duration-200"
               >
                 <div className="flex items-center space-x-2 min-w-0">

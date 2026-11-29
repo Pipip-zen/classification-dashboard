@@ -335,6 +335,7 @@ class ChannelWorker:
                 enable_dusk=self.channel.dusk_enhancer,
                 tracker=self.channel.tracker,
                 conf_threshold=self.channel.confidence_gate,
+                enable_aux_models=self.channel.tactical_aux_models,
             )
             infer_ms = (time.time() - t_start) * 1000.0
 

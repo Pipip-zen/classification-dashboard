@@ -42,6 +42,7 @@ class StreamConfigRequest(BaseModel):
     reticle_visible: Optional[bool] = None
     labels_visible: Optional[bool] = None
     compact_hud: Optional[bool] = None
+    tactical_aux_models: Optional[bool] = None
 
 
 class CompassCalibrateRequest(BaseModel):
@@ -115,6 +116,7 @@ def _update_config_impl(channel_id: str, req: StreamConfigRequest) -> Dict[str, 
             "reticle_visible": ch.reticle_visible,
             "labels_visible": ch.labels_visible,
             "compact_hud": ch.compact_hud,
+            "tactical_aux_models": ch.tactical_aux_models,
         },
     }
 

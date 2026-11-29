@@ -72,8 +72,48 @@ class TacticalDetector:
         self._infer_lock = threading.Lock()
         self.tracker = TemporalTracker(iou_threshold=0.35, max_age=15)
 
+        # Model tambahan taktis (Plat warna, Digit angka 1..10, dan YOLOv4-tiny Cardboard Gun)
+        self.plat_model = None
+        self.digit_model = None
+        self.gun_net = None
+        self.gun_out_names: List[str] = []
+
         if model_path:
             self.load_model(model_path)
+            self._load_aux_models(Path(model_path).resolve().parent)
+
+    def _load_aux_models(self, models_dir: Path) -> None:
+        """Memuat model tambahan plat warna, klasifikasi digit, dan YOLOv4-tiny jika tersedia."""
+        if YOLO_AVAILABLE:
+            plat_path = models_dir / "plat_best.pt"
+            if plat_path.exists():
+                try:
+                    self.plat_model = YOLO(str(plat_path))
+                except Exception:
+                    self.plat_model = None
+
+            digit_path = models_dir / "digit_best.pt"
+            if digit_path.exists():
+                try:
+                    self.digit_model = YOLO(str(digit_path))
+                except Exception:
+                    self.digit_model = None
+
+        y4_dir = models_dir / "yolov4tiny"
+        cfg_path = y4_dir / "yolov4-tiny-obj.cfg"
+        weights_path = y4_dir / "yolov4-tiny-obj_final.weights"
+        if cfg_path.exists() and weights_path.exists():
+            try:
+                net = cv2.dnn.readNetFromDarknet(str(cfg_path), str(weights_path))
+                net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+                net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+                layer_names = net.getLayerNames()
+                out_layers = net.getUnconnectedOutLayers()
+                self.gun_out_names = [layer_names[int(i) - 1] for i in np.ravel(out_layers)]
+                self.gun_net = net
+            except Exception:
+                self.gun_net = None
+                self.gun_out_names = []
 
     def reset_tracker(self):
         """Mereset riwayat tracking temporal saat berganti stream/video."""
@@ -105,7 +145,8 @@ class TacticalDetector:
         show_labels: bool = True,
         enable_dusk: bool = False,
         tracker: Optional[TemporalTracker] = None,
-        conf_threshold: Optional[float] = None
+        conf_threshold: Optional[float] = None,
+        enable_aux_models: bool = True
     ) -> Dict[str, Any]:
         """
         Melakukan inferensi taktis berfokus murni pada Image Classification & Localization.
@@ -296,6 +337,15 @@ class TacticalDetector:
             }
             detections.append(det_item)
 
+        if enable_aux_models and mode.lower() in ["drone", "all"]:
+            aux_dets = self._detect_aux_targets(infer_frame, active_conf)
+            for aux in aux_dets:
+                detections.append(aux)
+                if aux["threat"] == "HAZARD":
+                    hazard_count += 1
+                else:
+                    neutral_count += 1
+
         self._draw_detections_on_frame(annotated_frame, detections, show_labels=show_labels)
 
         env_domain, _ = ThreatEvaluator.determine_environment(detected_class_ids, mode=mode)
@@ -309,6 +359,122 @@ class TacticalDetector:
             "drone_stats": drone_stats,
             "rov_stats": rov_stats
         }
+
+    def _detect_aux_targets(self, infer_frame: np.ndarray, active_conf: float) -> List[Dict[str, Any]]:
+        """Menjalankan deteksi plat warna + nomor Stage-2 dan YOLOv4-tiny cardboard_gun."""
+        aux_dets: List[Dict[str, Any]] = []
+        h, w = infer_frame.shape[:2]
+
+        # 1. Stage-1 Plat Warna -> Stage-2 Klasifikasi Nomor 1..10
+        if self.plat_model is not None:
+            try:
+                with self._infer_lock:
+                    plat_res = self.plat_model.predict(
+                        source=infer_frame,
+                        imgsz=416,
+                        conf=max(0.25, active_conf),
+                        iou=0.45,
+                        device=self.device,
+                        verbose=False,
+                    )
+                if plat_res and len(plat_res) > 0 and plat_res[0].boxes is not None:
+                    for idx, box in enumerate(plat_res[0].boxes):
+                        xyxy = box.xyxy[0].cpu().numpy().astype(int)
+                        conf = float(box.conf[0].cpu().numpy())
+                        plat_cls = int(box.cls[0].cpu().numpy())
+                        aux_id = 100 + plat_cls
+                        info = ThreatEvaluator.get_info_by_class_id(aux_id)
+
+                        x1, y1 = max(0, int(xyxy[0])), max(0, int(xyxy[1]))
+                        x2, y2 = min(w, int(xyxy[2])), min(h, int(xyxy[3]))
+                        if (x2 - x1) < 8 or (y2 - y1) < 8:
+                            continue
+
+                        display_name = info["display"]
+                        if self.digit_model is not None:
+                            pad = 4
+                            cx1, cy1 = max(0, x1 - pad), max(0, y1 - pad)
+                            cx2, cy2 = min(w, x2 + pad), min(h, y2 + pad)
+                            crop = infer_frame[cy1:cy2, cx1:cx2]
+                            if crop.size > 0:
+                                with self._infer_lock:
+                                    d_res = self.digit_model.predict(
+                                        source=crop,
+                                        imgsz=64,
+                                        device=self.device,
+                                        verbose=False,
+                                    )
+                                if d_res and len(d_res) > 0 and getattr(d_res[0], "probs", None) is not None:
+                                    top_idx = int(d_res[0].probs.top1)
+                                    top_conf = float(d_res[0].probs.top1conf)
+                                    digit_label = str(d_res[0].names.get(top_idx, ""))
+                                    if digit_label and top_conf >= 0.35:
+                                        display_name = f"{info['display']} #{digit_label}"
+
+                        aux_dets.append({
+                            "track_id": 10000 + aux_id * 100 + idx,
+                            "class_id": aux_id,
+                            "class_name": info["name"],
+                            "display_name": display_name,
+                            "confidence": conf,
+                            "box": [x1, y1, x2, y2],
+                            "threat": info["threat"],
+                            "threat_label": info["threat_label"],
+                            "color_bgr": info["color_bgr"],
+                        })
+            except Exception:
+                pass
+
+        # 2. YOLOv4-tiny Cardboard Gun Detector
+        if self.gun_net is not None and self.gun_out_names:
+            try:
+                conf_thr = max(0.30, active_conf)
+                blob = cv2.dnn.blobFromImage(infer_frame, 1.0 / 255.0, (416, 416), swapRB=True, crop=False)
+                with self._infer_lock:
+                    self.gun_net.setInput(blob)
+                    outs = self.gun_net.forward(self.gun_out_names)
+
+                boxes_list: List[List[int]] = []
+                confs_list: List[float] = []
+                cls_ids_list: List[int] = []
+
+                for out in outs:
+                    for det in out:
+                        scores = det[5:]
+                        cid = int(np.argmax(scores))
+                        score = float(scores[cid])
+                        if score >= conf_thr:
+                            cx, cy = int(det[0] * w), int(det[1] * h)
+                            bw, bh = int(det[2] * w), int(det[3] * h)
+                            x1 = max(0, cx - bw // 2)
+                            y1 = max(0, cy - bh // 2)
+                            boxes_list.append([x1, y1, bw, bh])
+                            confs_list.append(score)
+                            cls_ids_list.append(cid)
+
+                if boxes_list:
+                    indices = cv2.dnn.NMSBoxes(boxes_list, confs_list, conf_thr, 0.45)
+                    for idx in np.ravel(indices):
+                        bx, by, bw, bh = boxes_list[int(idx)]
+                        x1, y1 = max(0, bx), max(0, by)
+                        x2, y2 = min(w, bx + bw), min(h, by + bh)
+                        aux_id = 104 + int(cls_ids_list[int(idx)])
+                        info = ThreatEvaluator.get_info_by_class_id(aux_id)
+                        aux_dets.append({
+                            "track_id": 20000 + aux_id * 100 + int(idx),
+                            "class_id": aux_id,
+                            "class_name": info["name"],
+                            "display_name": info["display"],
+                            "confidence": confs_list[int(idx)],
+                            "box": [x1, y1, x2, y2],
+                            "threat": info["threat"],
+                            "threat_label": info["threat_label"],
+                            "color_bgr": info["color_bgr"],
+                        })
+            except Exception:
+                pass
+
+        return aux_dets
 
     @classmethod
     def _draw_detections_on_frame(cls, frame: np.ndarray, detections: List[Dict[str, Any]], show_labels: bool = True) -> None:
