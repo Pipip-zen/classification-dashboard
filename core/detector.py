@@ -30,7 +30,7 @@ except ImportError:
     TORCH_AVAILABLE = False
 
 from core.threat_evaluator import ThreatEvaluator
-from core.temporal_tracker import TemporalTracker
+from core.temporal_tracker import TemporalTracker, calculate_iou
 
 
 class TacticalDetector:
@@ -289,6 +289,9 @@ class TacticalDetector:
                 if cls_id in disabled_ids and not defer_civilian_filter:
                     continue
 
+                if cls_id == 3:
+                    x1, y1, x2, y2 = self._compact_tree_box(x1, y1, x2, y2, w, h)
+
                 raw_candidates.append({
                     "class_id": cls_id,
                     "confidence": conf,
@@ -324,6 +327,8 @@ class TacticalDetector:
             detections = self.merge_aux_detections(detections, aux_dets, disabled_ids=disabled_ids)
         elif disabled_ids:
             detections = [d for d in detections if d.get("class_id") not in disabled_ids]
+
+        detections = self._prune_tree_detections(detections, w, h, max_trees=6)
 
         for det in detections:
             cls_id = int(det.get("class_id", 0))
@@ -572,16 +577,81 @@ class TacticalDetector:
             merged = [d for d in merged if int(d.get("class_id", -1)) not in disabled]
         return merged
 
+    @staticmethod
+    def _compact_tree_box(x1: int, y1: int, x2: int, y2: int, frame_w: int, frame_h: int) -> Tuple[int, int, int, int]:
+        """Membatasi ukuran box Pohon (maks ~12% lebar x 22% tinggi frame) berpusat pada area batang/pohon."""
+        bw = max(1, x2 - x1)
+        bh = max(1, y2 - y1)
+        max_w = max(48, int(frame_w * 0.12))
+        max_h = max(64, int(frame_h * 0.22))
+        if bw <= max_w and bh <= max_h:
+            return x1, y1, x2, y2
+
+        nw = min(bw, max_w)
+        nh = min(bh, max_h)
+        cx = (x1 + x2) // 2
+        cy = int(y1 + bh * 0.58)
+        nx1 = max(0, min(max(0, frame_w - nw), cx - nw // 2))
+        ny1 = max(0, min(max(0, frame_h - nh), cy - nh // 2))
+        return int(nx1), int(ny1), int(nx1 + nw), int(ny1 + nh)
+
+    @staticmethod
+    def _prune_tree_detections(
+        detections: List[Dict[str, Any]],
+        frame_w: int,
+        frame_h: int,
+        max_trees: int = 6,
+    ) -> List[Dict[str, Any]]:
+        """Menghapus box Pohon yang menumpuk target lain/pohon lain, membatasi jumlah, dan menaruh di layer belakang."""
+        tree_dets = [d for d in detections if int(d.get("class_id", -1)) == 3]
+        if not tree_dets:
+            return detections
+        other_dets = [d for d in detections if int(d.get("class_id", -1)) != 3]
+
+        tree_dets.sort(key=lambda d: float(d.get("confidence", 0.0)), reverse=True)
+        min_dist_sq = (min(max(1, frame_w), max(1, frame_h)) * 0.12) ** 2
+        kept_trees: List[Dict[str, Any]] = []
+
+        for td in tree_dets:
+            tb = td.get("box") or td.get("bbox") or [0, 0, 0, 0]
+            tcx = (tb[0] + tb[2]) * 0.5
+            tcy = (tb[1] + tb[3]) * 0.5
+
+            overlaps_priority = any(
+                calculate_iou(tb, (ob := od.get("box") or od.get("bbox") or [0, 0, 0, 0])) >= 0.25
+                or (ob[0] <= tcx <= ob[2] and ob[1] <= tcy <= ob[3])
+                for od in other_dets
+            )
+            if overlaps_priority:
+                continue
+
+            too_close = any(
+                calculate_iou(tb, (kb := kd.get("box") or kd.get("bbox") or [0, 0, 0, 0])) >= 0.25
+                or (((tcx - (kb[0] + kb[2]) * 0.5) ** 2 + (tcy - (kb[1] + kb[3]) * 0.5) ** 2) < min_dist_sq)
+                for kd in kept_trees
+            )
+            if too_close:
+                continue
+
+            kept_trees.append(td)
+            if len(kept_trees) >= max_trees:
+                break
+
+        return kept_trees + other_dets
+
     @classmethod
     def _draw_detections_on_frame(cls, frame: np.ndarray, detections: List[Dict[str, Any]], show_labels: bool = True) -> None:
-        """Menggambar daftar bounding box pada frame target secara in-place."""
-        is_crowded = len(detections) > 12
-        for det in detections:
+        """Menggambar daftar bounding box pada frame target secara in-place (layer Pohon paling belakang)."""
+        ordered = sorted(detections, key=lambda d: 0 if int(d.get("class_id", -1)) == 3 else 1)
+        is_crowded = len(ordered) > 12
+        for det in ordered:
+            cls_id = int(det.get("class_id", 0))
             box = det.get("bbox") or det.get("box") or [0, 0, 0, 0]
             x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
-            color_bgr = tuple(det.get("color_bgr") or ThreatEvaluator.get_info_by_class_id(det.get("class_id", 0))["color_bgr"])
+            color_bgr = tuple(det.get("color_bgr") or ThreatEvaluator.get_info_by_class_id(cls_id)["color_bgr"])
             display_name = det.get("display_name", "")
             conf = float(det.get("confidence", 0.0))
+            is_subtle = (cls_id == 3)
             cls._draw_tactical_bbox(
                 frame,
                 x1, y1, x2, y2,
@@ -589,7 +659,8 @@ class TacticalDetector:
                 display_name,
                 conf,
                 show_label=show_labels,
-                compact_mode=is_crowded
+                compact_mode=is_crowded,
+                subtle_box=is_subtle,
             )
 
     @classmethod
@@ -619,12 +690,12 @@ class TacticalDetector:
         return out_frame
 
     @staticmethod
-    def _draw_tactical_bbox(frame, x1, y1, x2, y2, color, label, conf, show_label=True, compact_mode=False):
+    def _draw_tactical_bbox(frame, x1, y1, x2, y2, color, label, conf, show_label=True, compact_mode=False, subtle_box=False):
         """Menggambar bounding box bergaya Tactical Corner Reticle dengan adaptasi visual terhadap kepadatan."""
         box_w = x2 - x1
         box_h = y2 - y1
-        corner_len = int(min(box_w, box_h) * 0.25)
-        thickness = 1 if compact_mode else 2
+        corner_len = int(min(box_w, box_h) * (0.20 if subtle_box else 0.25))
+        thickness = 1 if (compact_mode or subtle_box) else 2
 
         # 4 Sudut Taktis
         cv2.line(frame, (x1, y1), (x1 + corner_len, y1), color, thickness)
@@ -636,7 +707,8 @@ class TacticalDetector:
         cv2.line(frame, (x2, y2), (x2 - corner_len, y2), color, thickness)
         cv2.line(frame, (x2, y2), (x2, y2 - corner_len), color, thickness)
 
-        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 1)
+        if not subtle_box:
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 1)
 
         if not show_label:
             return

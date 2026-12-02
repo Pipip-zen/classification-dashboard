@@ -68,8 +68,11 @@ export const LocalOverlayCanvas: React.FC<LocalOverlayCanvasProps> = ({
       ctx.stroke();
     }
 
-    const isCompact = detections.length > 12;
-    for (const det of detections) {
+    const orderedDetections = [...detections].sort((a, b) => (a.class_id === 3 ? -1 : b.class_id === 3 ? 1 : 0));
+    const isCrowded = orderedDetections.length > 12;
+    for (const det of orderedDetections) {
+      const isTree = det.class_id === 3;
+      const isCompact = isCrowded;
       const [bx1, by1, bx2, by2] = det.bbox;
       const x1 = offsetX + bx1 * scale;
       const y1 = offsetY + by1 * scale;
@@ -77,11 +80,13 @@ export const LocalOverlayCanvas: React.FC<LocalOverlayCanvasProps> = ({
       const y2 = offsetY + by2 * scale;
       const bw = Math.max(4, x2 - x1);
       const bh = Math.max(4, y2 - y1);
-      const corner = Math.min(bw, bh) * 0.25;
+      const corner = Math.min(bw, bh) * (isTree ? 0.2 : 0.25);
       const color = det.color_hex || '#00FF66';
 
+      ctx.save();
+      ctx.globalAlpha = isTree ? 0.72 : 1;
       ctx.strokeStyle = color;
-      ctx.lineWidth = isCompact ? 1.2 : 2;
+      ctx.lineWidth = isCompact || isTree ? 1.2 : 2;
 
       // 4 sudut taktis
       ctx.beginPath();
@@ -92,9 +97,12 @@ export const LocalOverlayCanvas: React.FC<LocalOverlayCanvasProps> = ({
       ctx.stroke();
 
       ctx.lineWidth = 1;
-      ctx.strokeRect(x1, y1, bw, bh);
+      if (!isTree) {
+        ctx.strokeRect(x1, y1, bw, bh);
+      }
 
       if (showLabels) {
+        ctx.globalAlpha = 1;
         const distPart = det.estimated_distance_m != null ? ` ${det.estimated_distance_m}m` : '';
         const text = isCompact
           ? `${det.display_name.split('/')[0].trim()} ${Math.round(det.confidence * 100)}%`
@@ -117,6 +125,7 @@ export const LocalOverlayCanvas: React.FC<LocalOverlayCanvasProps> = ({
           ctx.fillText(text, x1 + 2, Math.max(12, y1 - 3));
         }
       }
+      ctx.restore();
     }
   }, [detections, sourceWidth, sourceHeight, channelId, showReticle, showLabels]);
 
