@@ -277,8 +277,16 @@ class TacticalDetector:
                         box_h=box_h,
                         conf=conf
                     )
+                    # Default orang adalah Civilian (2); Soldier kini dibedakan melalui plat tim
+                    if cls_id == 0:
+                        cls_id = 2
 
-                if cls_id in disabled_ids:
+                # Jika Civilian (2) dinonaktifkan tapi aux aktif, tunda pembuangan sampai
+                # sesudah asosiasi plat agar orang berplat tetap naik menjadi target tim.
+                defer_civilian_filter = (
+                    cls_id == 2 and enable_aux_models and mode.lower() in ["drone", "all"]
+                )
+                if cls_id in disabled_ids and not defer_civilian_filter:
                     continue
 
                 raw_candidates.append({
@@ -287,7 +295,7 @@ class TacticalDetector:
                     "box": [int(x1), int(y1), int(x2), int(y2)]
                 })
 
-        # TEMPORAL TRACKING & CLASS SMOOTHING (Mencegah Civilian <-> Soldier flickering)
+        # TEMPORAL TRACKING & CLASS SMOOTHING
         smoothed_candidates = active_tracker.update(raw_candidates)
 
         for cand in smoothed_candidates:
@@ -298,15 +306,29 @@ class TacticalDetector:
             x1, y1 = max(0, x1), max(0, y1)
             x2, y2 = min(w, x2), min(h, y2)
 
-            detected_class_ids.append(cls_id)
             info = ThreatEvaluator.get_info_by_class_id(cls_id)
+            detections.append({
+                "track_id": cand.get("track_id", 0),
+                "class_id": cls_id,
+                "class_name": info["name"],
+                "display_name": info["display"],
+                "confidence": conf,
+                "box": [int(x1), int(y1), int(x2), int(y2)],
+                "threat": info["threat"],
+                "threat_label": info["threat_label"],
+                "color_bgr": info["color_bgr"]
+            })
 
-            display_name = info["display"]
-            threat_label = info["threat_label"]
-            color_bgr = info["color_bgr"]
-            threat_status = info["threat"]
+        if enable_aux_models and mode.lower() in ["drone", "all"]:
+            aux_dets = self._detect_aux_targets(infer_frame, active_conf)
+            detections = self.merge_aux_detections(detections, aux_dets, disabled_ids=disabled_ids)
+        elif disabled_ids:
+            detections = [d for d in detections if d.get("class_id") not in disabled_ids]
 
-            # PENCATATAN STATISTIK TAKTIS BERDASARKAN KELAS STABIL
+        for det in detections:
+            cls_id = int(det.get("class_id", 0))
+            if cls_id in ThreatEvaluator.TAXONOMY:
+                detected_class_ids.append(cls_id)
             if cls_id == 0:
                 drone_stats["soldier"] += 1
             elif cls_id == 1:
@@ -324,32 +346,10 @@ class TacticalDetector:
             elif cls_id == 7:
                 rov_stats["diver"] += 1
 
-            if threat_status == "HAZARD":
+            if det.get("threat") == "HAZARD":
                 hazard_count += 1
             else:
                 neutral_count += 1
-
-            det_item = {
-                "track_id": cand.get("track_id", 0),
-                "class_id": cls_id,
-                "class_name": info["name"],
-                "display_name": display_name,
-                "confidence": conf,
-                "box": [int(x1), int(y1), int(x2), int(y2)],
-                "threat": threat_status,
-                "threat_label": threat_label,
-                "color_bgr": color_bgr
-            }
-            detections.append(det_item)
-
-        if enable_aux_models and mode.lower() in ["drone", "all"]:
-            aux_dets = self._detect_aux_targets(infer_frame, active_conf)
-            for aux in aux_dets:
-                detections.append(aux)
-                if aux["threat"] == "HAZARD":
-                    hazard_count += 1
-                else:
-                    neutral_count += 1
 
         self._draw_detections_on_frame(annotated_frame, detections, show_labels=show_labels)
 
@@ -480,6 +480,97 @@ class TacticalDetector:
                 pass
 
         return aux_dets
+
+    @staticmethod
+    def _match_plate_to_person(
+        plate_box: List[int],
+        detections: List[Dict[str, Any]],
+        claimed_indices: Set[int],
+    ) -> Optional[int]:
+        """Mencari indeks deteksi orang (class_id 2) terbaik yang melingkupi box plat warna."""
+        px1, py1, px2, py2 = [float(v) for v in plate_box[:4]]
+        cx = (px1 + px2) * 0.5
+        cy = (py1 + py2) * 0.5
+        p_area = max(1.0, (px2 - px1) * (py2 - py1))
+
+        best_idx: Optional[int] = None
+        best_score: Tuple[int, float] = (-1, float("inf"))
+
+        for idx, det in enumerate(detections):
+            if idx in claimed_indices or det.get("class_id") != 2:
+                continue
+            bx = det.get("box") or det.get("bbox")
+            if not bx or len(bx) < 4:
+                continue
+            bx1, by1, bx2, by2 = [float(v) for v in bx[:4]]
+            bw = max(1.0, bx2 - bx1)
+            bh = max(1.0, by2 - by1)
+
+            ix1 = max(px1, bx1)
+            iy1 = max(py1, by1)
+            ix2 = min(px2, bx2)
+            iy2 = min(py2, by2)
+            inter_area = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+            min_area = max(1.0, min(p_area, bw * bh))
+
+            center_inside = (bx1 <= cx <= bx2) and (by1 <= cy <= by2) and (inter_area / min_area >= 0.25)
+            overlap_ok = (inter_area / p_area >= 0.45) and (inter_area / (bw * bh) >= 0.01)
+            if not (center_inside or overlap_ok):
+                continue
+
+            torso_x = (bx1 + bx2) * 0.5
+            torso_y = by1 + bh * 0.42
+            norm_dist = ((cx - torso_x) / bw) ** 2 + ((cy - torso_y) / bh) ** 2
+            score = (1 if center_inside else 0, -norm_dist)
+            if score > best_score:
+                best_score = score
+                best_idx = idx
+
+        return best_idx
+
+    @classmethod
+    def merge_aux_detections(
+        cls,
+        detections: List[Dict[str, Any]],
+        aux_dets: List[Dict[str, Any]],
+        disabled_ids: Optional[Set[int]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Menggabungkan plat warna (100..103) ke bounding box penuh orang (class_id 2)
+        agar 1 orang dihitung 1 target, mempertahankan gun box, lalu menerapkan disabled_ids.
+        """
+        merged = [dict(d) for d in detections]
+        plate_dets = [dict(a) for a in aux_dets if 100 <= int(a.get("class_id", -1)) <= 103]
+        other_aux = [dict(a) for a in aux_dets if int(a.get("class_id", -1)) >= 104]
+
+        plate_dets.sort(key=lambda a: float(a.get("confidence", 0.0)), reverse=True)
+        claimed_indices: Set[int] = set()
+
+        for plate in plate_dets:
+            p_box = plate.get("box") or plate.get("bbox")
+            match_idx = cls._match_plate_to_person(p_box, merged, claimed_indices) if p_box else None
+            if match_idx is not None:
+                target = merged[match_idx]
+                cls_id = int(plate["class_id"])
+                info = ThreatEvaluator.get_info_by_class_id(cls_id)
+                target["class_id"] = cls_id
+                target["class_name"] = plate.get("class_name", info["name"])
+                target["display_name"] = plate.get("display_name", info["display"])
+                target["threat"] = plate.get("threat", info["threat"])
+                target["threat_label"] = plate.get("threat_label", info["threat_label"])
+                target["color_bgr"] = plate.get("color_bgr", info["color_bgr"])
+                if "color_hex" in target or "color_hex" in plate:
+                    target["color_hex"] = plate.get("color_hex", info["color_hex"])
+                target["confidence"] = max(float(target.get("confidence", 0.0)), float(plate.get("confidence", 0.0)))
+                claimed_indices.add(match_idx)
+            else:
+                merged.append(plate)
+
+        merged.extend(other_aux)
+        disabled = set(disabled_ids) if disabled_ids else set()
+        if disabled:
+            merged = [d for d in merged if int(d.get("class_id", -1)) not in disabled]
+        return merged
 
     @classmethod
     def _draw_detections_on_frame(cls, frame: np.ndarray, detections: List[Dict[str, Any]], show_labels: bool = True) -> None:

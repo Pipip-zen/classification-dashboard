@@ -339,6 +339,9 @@ class ChannelWorker:
             else:
                 run_aux_now = True
 
+            disabled_ids = state.get_disabled_class_ids()
+            effective_disabled = (disabled_ids - {2}) if (aux_enabled and not run_aux_now and cached_aux_dets) else disabled_ids
+
             res = state.detector.detect(
                 frame,
                 enable_distance=True,
@@ -349,7 +352,7 @@ class ChannelWorker:
                 tracker=self.channel.tracker,
                 conf_threshold=self.channel.confidence_gate,
                 enable_aux_models=run_aux_now,
-                disabled_class_ids=state.get_disabled_class_ids(),
+                disabled_class_ids=effective_disabled,
             )
             infer_ms = (time.time() - t_start) * 1000.0
 
@@ -357,8 +360,10 @@ class ChannelWorker:
             if aux_enabled:
                 if run_aux_now:
                     cached_aux_dets = [d for d in raw_dets if d.get("class_id", 0) >= 100]
-                elif cached_aux_dets:
-                    raw_dets = raw_dets + cached_aux_dets
+                else:
+                    raw_dets = state.detector.merge_aux_detections(
+                        raw_dets, cached_aux_dets, disabled_ids=disabled_ids
+                    )
 
             hazard_count = sum(1 for d in raw_dets if d.get("threat") == "HAZARD")
             neutral_count = len(raw_dets) - hazard_count
