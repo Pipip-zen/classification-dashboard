@@ -8,7 +8,8 @@ import {
   Image as ImageIcon, 
   Film, 
   Clock, 
-  Play 
+  Play,
+  ShieldAlert 
 } from 'lucide-react';
 
 interface MediaSampleList {
@@ -38,6 +39,7 @@ export const MediaAnalysis: React.FC = () => {
   const [mode, setMode] = useState<'drone' | 'rov'>('drone');
   const [confidenceGate, setConfidenceGate] = useState<number>(0.25);
   const [duskEnhancer, setDuskEnhancer] = useState<boolean>(false);
+  const [enableAuxModels, setEnableAuxModels] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
 
   // Fetch sample media from server on mount
@@ -97,6 +99,7 @@ export const MediaAnalysis: React.FC = () => {
     formData.append('mode', mode);
     formData.append('confidence_gate', confidenceGate.toString());
     formData.append('dusk_enhancer', duskEnhancer ? 'true' : 'false');
+    formData.append('enable_aux_models', enableAuxModels ? 'true' : 'false');
 
     try {
       const res = await authFetch('/api/analysis/image', {
@@ -133,6 +136,7 @@ export const MediaAnalysis: React.FC = () => {
     formData.append('mode', mode);
     formData.append('confidence_gate', confidenceGate.toString());
     formData.append('dusk_enhancer', duskEnhancer ? 'true' : 'false');
+    formData.append('enable_aux_models', enableAuxModels ? 'true' : 'false');
     formData.append('sampling_interval', videoSamplingInterval.toString());
     formData.append('max_frames', '250');
 
@@ -425,6 +429,24 @@ export const MediaAnalysis: React.FC = () => {
                 className="w-4 h-4 accent-emerald-500 cursor-pointer"
               />
             </div>
+
+            {mode === 'drone' && (
+              <div className="flex items-center justify-between pt-1 border-t border-slate-800">
+                <div className="flex items-center space-x-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-400" />
+                  <div>
+                    <span className="text-xs font-mono text-slate-300 block">Plat, Nomor &amp; Gun</span>
+                    <span className="text-[10px] text-slate-400 block">Aktifkan 3 model taktis tambahan</span>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={enableAuxModels}
+                  onChange={(e) => setEnableAuxModels(e.target.checked)}
+                  className="w-4 h-4 accent-amber-500 cursor-pointer"
+                />
+              </div>
+            )}
 
             {/* Execute Button */}
             <button

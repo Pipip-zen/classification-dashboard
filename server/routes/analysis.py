@@ -18,6 +18,7 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
 
 from server.state import state
 from server.auth import require_operator_role
+from core.temporal_tracker import TemporalTracker
 
 router = APIRouter(
     prefix="/api/analysis",
@@ -54,7 +55,8 @@ async def analyze_image(
     sample_filename: Optional[str] = Form(None),
     mode: str = Form("drone"),
     confidence_gate: float = Form(0.25),
-    dusk_enhancer: bool = Form(False)
+    dusk_enhancer: bool = Form(False),
+    enable_aux_models: bool = Form(True)
 ):
     """Menganalisis satu citra (upload atau sampel testbench) dan mengembalikan anotasi taktis."""
     try:
@@ -80,9 +82,6 @@ async def analyze_image(
 
         h, w = img.shape[:2]
 
-        # Set confidence threshold pada detector
-        state.detector.conf_threshold = confidence_gate
-
         # Inferensi AI Terpadu via TacticalDetector.detect()
         t0 = time.time()
         res = state.detector.detect(
@@ -91,7 +90,9 @@ async def analyze_image(
             mode=mode,
             draw_hud_reticle=True,
             show_labels=True,
-            enable_dusk=dusk_enhancer
+            enable_dusk=dusk_enhancer,
+            conf_threshold=confidence_gate,
+            enable_aux_models=enable_aux_models
         )
         infer_latency = round((time.time() - t0) * 1000.0, 1)
 
@@ -160,6 +161,7 @@ async def analyze_video(
     mode: str = Form("drone"),
     confidence_gate: float = Form(0.25),
     dusk_enhancer: bool = Form(False),
+    enable_aux_models: bool = Form(True),
     sampling_interval: int = Form(6),
     max_frames: int = Form(200)
 ):
@@ -201,9 +203,8 @@ async def analyze_video(
         vh = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         duration_s = round(total_frames / fps, 1) if total_frames > 0 else 0.0
 
-        # Inisialisasi detector & reset tracker untuk video baru
-        state.detector.reset_tracker()
-        state.detector.conf_threshold = confidence_gate
+        # Tracker terisolasi per request video agar tidak mengganggu live stream
+        video_tracker = TemporalTracker()
 
         t0 = time.time()
         frame_idx = 0
@@ -237,7 +238,10 @@ async def analyze_video(
                 mode=mode,
                 draw_hud_reticle=True,
                 show_labels=True,
-                enable_dusk=dusk_enhancer
+                enable_dusk=dusk_enhancer,
+                tracker=video_tracker,
+                conf_threshold=confidence_gate,
+                enable_aux_models=enable_aux_models
             )
 
             frame_dets = res.get("detections", [])

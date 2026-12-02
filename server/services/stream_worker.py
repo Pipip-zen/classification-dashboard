@@ -309,6 +309,8 @@ class ChannelWorker:
 
     def _ai_infer_loop(self):
         """Worker AI asinkron yang memproses frame terbaru secepat kemampuan CPU/GPU."""
+        aux_cycle = 0
+        cached_aux_dets: List[Dict[str, Any]] = []
         while self.running:
             triggered = self._infer_event.wait(timeout=0.1)
             if not self.running:
@@ -326,6 +328,17 @@ class ChannelWorker:
 
             h, w = frame.shape[:2]
             t_start = time.time()
+            is_cpu = str(getattr(state.detector, "device", "cpu")) == "cpu"
+            aux_enabled = bool(self.channel.tactical_aux_models and self.channel_id == "drone")
+            if not aux_enabled:
+                cached_aux_dets = []
+                run_aux_now = False
+            elif is_cpu:
+                run_aux_now = (aux_cycle % 2 == 0)
+                aux_cycle += 1
+            else:
+                run_aux_now = True
+
             res = state.detector.detect(
                 frame,
                 enable_distance=True,
@@ -335,13 +348,19 @@ class ChannelWorker:
                 enable_dusk=self.channel.dusk_enhancer,
                 tracker=self.channel.tracker,
                 conf_threshold=self.channel.confidence_gate,
-                enable_aux_models=self.channel.tactical_aux_models,
+                enable_aux_models=run_aux_now,
             )
             infer_ms = (time.time() - t_start) * 1000.0
 
             raw_dets = res.get("detections", [])
-            hazard_count = res.get("hazard_count", 0)
-            neutral_count = res.get("neutral_count", 0)
+            if aux_enabled:
+                if run_aux_now:
+                    cached_aux_dets = [d for d in raw_dets if d.get("class_id", 0) >= 100]
+                elif cached_aux_dets:
+                    raw_dets = raw_dets + cached_aux_dets
+
+            hazard_count = sum(1 for d in raw_dets if d.get("threat") == "HAZARD")
+            neutral_count = len(raw_dets) - hazard_count
             threat_level = "RED SECTOR" if hazard_count > 0 else "GREEN SECTOR"
             threat_color_hex = "#FF3B30" if hazard_count > 0 else "#00FF66"
 
