@@ -5,16 +5,18 @@ import { buildWsUrl } from '../../utils/session';
 interface RemoteStreamCanvasProps {
   channelId: ChannelId;
   mode: 'main' | 'pip';
+  wsPath?: string;
   className?: string;
 }
 
 /**
- * Menampilkan stream JPEG biner via WebSocket (/ws/view/{channel}) di canvas HTML5.
- * Menggambar frame baru menimpa canvas sebelumnya agar transisi channel tidak berkedip.
+ * Menampilkan stream JPEG biner via WebSocket (/ws/view/{channel} atau custom wsPath) di canvas HTML5.
+ * Mengirim ACK setelah frame digambar agar pacing tetap lancar tanpa antrean buffer.
  */
 export const RemoteStreamCanvas: React.FC<RemoteStreamCanvasProps> = ({
   channelId,
   mode,
+  wsPath,
   className = 'w-full h-full object-contain pointer-events-none select-none',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -27,7 +29,8 @@ export const RemoteStreamCanvas: React.FC<RemoteStreamCanvasProps> = ({
 
     const connect = () => {
       if (!active) return;
-      const url = buildWsUrl(`/ws/view/${channelId}?mode=${mode}`);
+      const targetPath = wsPath || `/ws/view/${channelId}?mode=${mode}`;
+      const url = buildWsUrl(targetPath);
       ws = new WebSocket(url);
       ws.binaryType = 'blob';
 
@@ -55,6 +58,9 @@ export const RemoteStreamCanvas: React.FC<RemoteStreamCanvasProps> = ({
           // Lewati frame rusak tanpa memutus stream
         } finally {
           decoding = false;
+          if (active && ws && ws.readyState === WebSocket.OPEN) {
+            ws.send('ack');
+          }
         }
       };
 
@@ -78,7 +84,7 @@ export const RemoteStreamCanvas: React.FC<RemoteStreamCanvasProps> = ({
         ws.close();
       }
     };
-  }, [channelId, mode]);
+  }, [channelId, mode, wsPath]);
 
   return (
     <canvas

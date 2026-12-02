@@ -233,6 +233,8 @@ class AppState:
         self.channels: Dict[str, ChannelState] = {
             cid: ChannelState(cid) for cid in VALID_CHANNELS
         }
+        self.spectator_yt_channel = ChannelState("spectator_yt")
+        self.spectator_yt_channel.cockpit_mode = "drone"
         self.active_channel_id: str = "drone"
 
         self.active_websockets: Set[WebSocket] = set()
@@ -240,6 +242,8 @@ class AppState:
 
     def get_channel(self, channel_id: Optional[str] = None) -> ChannelState:
         cid = (channel_id or self.active_channel_id).lower()
+        if cid == "spectator_yt":
+            return self.spectator_yt_channel
         if cid not in self.channels:
             cid = self.active_channel_id
         return self.channels[cid]
@@ -357,6 +361,9 @@ class AppState:
                 return False
 
     async def register_ws(self, ws: WebSocket, channel_id: Optional[str] = None):
+        if channel_id == "spectator_yt":
+            await self.spectator_yt_channel.register_ws(ws)
+            return
         if channel_id and channel_id in self.channels:
             await self.channels[channel_id].register_ws(ws)
             return
@@ -364,6 +371,9 @@ class AppState:
             self.active_websockets.add(ws)
 
     def unregister_ws(self, ws: WebSocket, channel_id: Optional[str] = None):
+        if channel_id == "spectator_yt":
+            self.spectator_yt_channel.unregister_ws(ws)
+            return
         if channel_id and channel_id in self.channels:
             self.channels[channel_id].unregister_ws(ws)
             return

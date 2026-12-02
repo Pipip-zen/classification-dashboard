@@ -168,6 +168,7 @@ class StreamCapture:
                     self.cap = cv2.VideoCapture(stream_url)
 
                 if self.cap.isOpened():
+                    self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                     return True, title
                 else:
                     return False, "OpenCV gagal membuka stream URL YouTube."
@@ -294,49 +295,6 @@ class StreamCapture:
             return bgr
         except Exception:
             return None
-
-    def release(self):
-        if self.cap is not None:
-            self.cap.release()
-            self.cap = None
-
-    def open_video_file(self, video_path: str) -> bool:
-        """Membuka file video lokal (MP4/AVI)."""
-        self.release()
-        self.cap = cv2.VideoCapture(video_path)
-        return self.cap.isOpened()
-
-    def read_frame(self) -> Tuple[bool, Optional[np.ndarray]]:
-        if self.cap is None or not self.cap.isOpened():
-            return False, None
-        ret, frame = self.cap.read()
-        return ret, frame
-
-    def read_virtual_loop_frame(self) -> Tuple[bool, Optional[np.ndarray]]:
-        if self.cap is None or not self.cap.isOpened():
-            return False, None
-
-        ret, frame = self.cap.read()
-        if not ret:
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-            ret, frame = self.cap.read()
-
-        return ret, frame
-
-    def capture_screen_region(
-        self,
-        top: int = 100,
-        left: int = 100,
-        width: int = 1280,
-        height: int = 720
-    ) -> Optional[np.ndarray]:
-        if not MSS_AVAILABLE or self.sct is None:
-            return None
-
-        monitor = {"top": top, "left": left, "width": width, "height": height}
-        sct_img = self.sct.grab(monitor)
-        frame = np.array(sct_img)
-        return cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
 
     def release(self):
         if self.cap is not None:

@@ -42,6 +42,19 @@ class ChannelWorker:
         # Selalu simpan hanya frame terakhir agar latensi CPU tidak menumpuk saat antre
         self._pending_infer_frame: Optional[np.ndarray] = None
         self._infer_event = threading.Event()
+        self._push_lock = threading.Lock()
+        self._pending_push_bytes: Optional[bytes] = None
+        self._push_busy: bool = False
+
+        self._last_flow_ts: float = 0.0
+        self._last_heading_info: Dict[str, Any] = {
+            "heading_deg": 0.0,
+            "cardinal": "N",
+            "turn_rate_dps": 0.0,
+            "is_calibrated": False,
+            "tracked_points": 0,
+        }
+        self._last_pip_ts: float = 0.0
 
         self._standby_jpeg = self._generate_standby_frame(
             f"{channel_id.upper()} CHANNEL STANDBY // WAITING FOR FEED"
@@ -244,46 +257,74 @@ class ChannelWorker:
             return self.latest_pip_jpeg or self._standby_pip_jpeg
         return self.latest_jpeg or self._standby_jpeg
 
+    def _ai_mode(self) -> str:
+        mode = (self.channel.cockpit_mode or self.channel_id or "drone").lower()
+        return mode if mode in VALID_CHANNELS else "drone"
+
     def push_browser_frame(self, jpeg_bytes: bytes) -> Dict[str, Any]:
-        """Menerima frame JPEG biner dari browser Operator dan langsung render overlay terbaru."""
-        arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
-        frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-        if frame is None or frame.size == 0:
-            return self.channel.latest_telemetry
+        """Menerima frame JPEG biner Operator dengan coalescing latest-frame agar antrean tidak menumpuk."""
+        with self._push_lock:
+            self._pending_push_bytes = jpeg_bytes
+            if self._push_busy:
+                return self.channel.latest_telemetry
+            self._push_busy = True
 
-        h, w = frame.shape[:2]
-        if w > 1280 or h > 720:
-            scale = min(1280.0 / w, 720.0 / h)
-            frame = cv2.resize(frame, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+        try:
+            while True:
+                with self._push_lock:
+                    raw = self._pending_push_bytes
+                    self._pending_push_bytes = None
+                    if raw is None:
+                        self._push_busy = False
+                        break
 
-        self._process_incoming_frame(frame)
+                arr = np.frombuffer(raw, dtype=np.uint8)
+                frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                if frame is not None and frame.size > 0:
+                    self._process_incoming_frame(frame)
+        except Exception:
+            with self._push_lock:
+                self._push_busy = False
+            raise
         return self.channel.latest_telemetry
 
     def _process_incoming_frame(self, frame: np.ndarray) -> None:
+        h, w = frame.shape[:2]
+        if w > 800 or h > 450:
+            scale = min(800.0 / w, 450.0 / h)
+            frame = cv2.resize(frame, (max(2, int(w * scale)), max(2, int(h * scale))), interpolation=cv2.INTER_AREA)
+
         # Serahkan salinan frame terbaru ke AI worker dan langsung tempel cache box untuk output mulus
         with self.frame_lock:
             self._pending_infer_frame = frame
             self._infer_event.set()
             cached_dets = list(self.channel.cached_detections)
 
-        heading_info = self.channel.orientation_estimator.update(frame)
+        now_mono = time.monotonic()
+        if (now_mono - self._last_flow_ts) >= 0.12:
+            self._last_flow_ts = now_mono
+            self._last_heading_info = self.channel.orientation_estimator.update(frame)
+        heading_info = self._last_heading_info
+        ai_mode = self._ai_mode()
 
         annotated = TacticalDetector.render_overlay(
             frame,
             cached_dets,
-            mode=self.channel_id,
+            mode=ai_mode,
             draw_hud_reticle=self.channel.reticle_visible,
             show_labels=self.channel.labels_visible,
             enable_dusk=self.channel.dusk_enhancer,
             enable_clahe=False,
         )
 
-        _, jpeg_buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
-        pip_bytes = self._encode_pip_from_bgr(annotated)
-
+        _, jpeg_buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 65])
         self.latest_jpeg = jpeg_buf.tobytes()
-        if pip_bytes:
-            self.latest_pip_jpeg = pip_bytes
+
+        if (now_mono - self._last_pip_ts) >= 0.25:
+            self._last_pip_ts = now_mono
+            pip_bytes = self._encode_pip_from_bgr(annotated)
+            if pip_bytes:
+                self.latest_pip_jpeg = pip_bytes
         self.frame_seq += 1
 
         self._vid_count += 1
@@ -328,8 +369,9 @@ class ChannelWorker:
 
             h, w = frame.shape[:2]
             t_start = time.time()
+            ai_mode = self._ai_mode()
             is_cpu = str(getattr(state.detector, "device", "cpu")) == "cpu"
-            aux_enabled = bool(self.channel.tactical_aux_models and self.channel_id == "drone")
+            aux_enabled = bool(self.channel.tactical_aux_models and ai_mode == "drone")
             if not aux_enabled:
                 cached_aux_dets = []
                 run_aux_now = False
@@ -345,7 +387,7 @@ class ChannelWorker:
             res = state.detector.detect(
                 frame,
                 enable_distance=True,
-                mode=self.channel_id,
+                mode=ai_mode,
                 draw_hud_reticle=False,
                 show_labels=False,
                 enable_dusk=self.channel.dusk_enhancer,
@@ -414,7 +456,7 @@ class ChannelWorker:
                 payload = {
                     **self.channel.latest_telemetry,
                     "channel_id": self.channel_id,
-                    "cockpit_mode": self.channel_id,
+                    "cockpit_mode": ai_mode,
                     "stream_active": True,
                     "threat_level": threat_level,
                     "threat_color_hex": threat_color_hex,
@@ -477,15 +519,18 @@ class ChannelWorker:
 
 
 class MultiStreamManager:
-    """Mengelola worker paralel Drone & ROV sekaligus menjaga kompatibilitas interface tunggal."""
+    """Mengelola worker paralel Drone & ROV serta worker YouTube AI Spectator yang terisolasi."""
 
     def __init__(self):
         self.workers: Dict[str, ChannelWorker] = {
             cid: ChannelWorker(cid, state.get_channel(cid)) for cid in VALID_CHANNELS
         }
+        self.spectator_yt_worker = ChannelWorker("spectator_yt", state.spectator_yt_channel)
 
     def get_worker(self, channel_id: Optional[str] = None) -> ChannelWorker:
         cid = (channel_id or state.active_channel_id).lower()
+        if cid == "spectator_yt":
+            return self.spectator_yt_worker
         if cid not in self.workers:
             cid = state.active_channel_id
         return self.workers[cid]
@@ -493,6 +538,7 @@ class MultiStreamManager:
     def set_event_loop(self, loop: asyncio.AbstractEventLoop):
         for worker in self.workers.values():
             worker.set_event_loop(loop)
+        self.spectator_yt_worker.set_event_loop(loop)
 
     def start_stream(self, source_type: str, source_param: str, channel_id: Optional[str] = None) -> Dict[str, Any]:
         return self.get_worker(channel_id).start_stream(source_type, source_param)
@@ -503,6 +549,7 @@ class MultiStreamManager:
     def stop_all(self):
         for worker in self.workers.values():
             worker.stop_stream()
+        self.spectator_yt_worker.stop_stream()
 
     def get_latest_frame(self, channel_id: Optional[str] = None, pip: bool = False) -> bytes:
         return self.get_worker(channel_id).get_latest_frame(pip=pip)

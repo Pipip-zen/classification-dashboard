@@ -60,6 +60,14 @@ class ChannelSessionRequest(BaseModel):
     session_id: Optional[str] = None
 
 
+class SpectatorYoutubeStartRequest(BaseModel):
+    url: str
+    ai_mode: str = "drone"
+    confidence_gate: float = 0.25
+    dusk_enhancer: bool = False
+    tactical_aux_models: bool = True
+
+
 def _get_valid_channel(channel_id: str) -> ChannelState:
     cid = channel_id.lower()
     if cid not in VALID_CHANNELS:
@@ -274,6 +282,58 @@ def calibrate_channel_compass(
     ch = _get_valid_channel(channel_id)
     ensure_channel_operator(ch.channel_id, user)
     return _calibrate_compass_impl(ch.channel_id, req)
+
+
+# ==============================================================================
+# Isolated Spectator YouTube AI Processing Routes (/api/spectator/youtube/...)
+# ==============================================================================
+
+
+@router.get("/api/spectator/youtube/status")
+def get_spectator_youtube_status(user: Dict[str, Any] = Depends(get_current_user)):
+    """Status worker YouTube AI independen pada dashboard Spectator."""
+    ch = state.get_channel("spectator_yt")
+    summary = ch.status_summary()
+    summary["ai_mode"] = ch.cockpit_mode if ch.cockpit_mode in VALID_CHANNELS else "drone"
+    return summary
+
+
+@router.post("/api/spectator/youtube/start")
+def start_spectator_youtube(
+    req: SpectatorYoutubeStartRequest,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Memulai ekstraksi & pemrosesan AI link YouTube terisolasi di dashboard Spectator."""
+    ai_mode = req.ai_mode.lower()
+    if ai_mode not in VALID_CHANNELS:
+        raise HTTPException(status_code=400, detail="ai_mode harus 'drone' atau 'rov'.")
+    clean_url = req.url.strip()
+    if not clean_url:
+        raise HTTPException(status_code=400, detail="URL YouTube tidak boleh kosong.")
+
+    ch = state.get_channel("spectator_yt")
+    ch.cockpit_mode = ai_mode
+    ch.update_config(
+        confidence_gate=max(0.10, min(0.95, float(req.confidence_gate))),
+        dusk_enhancer=bool(req.dusk_enhancer),
+        tactical_aux_models=bool(req.tactical_aux_models),
+    )
+    res = stream_worker.start_stream("youtube", clean_url, channel_id="spectator_yt")
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Gagal memproses link YouTube."))
+    res["ai_mode"] = ai_mode
+    res["status"] = ch.status_summary()
+    return res
+
+
+@router.post("/api/spectator/youtube/stop")
+def stop_spectator_youtube(user: Dict[str, Any] = Depends(get_current_user)):
+    """Menghentikan pemrosesan stream YouTube AI pada dashboard Spectator."""
+    ch = state.get_channel("spectator_yt")
+    prev_mode = ch.cockpit_mode if ch.cockpit_mode in VALID_CHANNELS else "drone"
+    stream_worker.stop_stream(channel_id="spectator_yt")
+    ch.cockpit_mode = prev_mode
+    return {"success": True, "channel_id": "spectator_yt", "ai_mode": prev_mode}
 
 
 # ==============================================================================

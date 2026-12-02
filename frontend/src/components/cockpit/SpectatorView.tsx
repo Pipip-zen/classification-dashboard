@@ -1,9 +1,31 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, Crosshair, Compass, ArrowLeftRight, Radio, Tv } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Eye, EyeOff, Crosshair, Compass, ArrowLeftRight, Radio, Tv, Play, Square } from 'lucide-react';
 import type { ChannelId, ChannelStatusSummary, TelemetryData } from '../../types';
 import { CompassRibbon, CircularCompassDial } from './CompassHUD';
 import { RemoteStreamCanvas } from './RemoteStreamCanvas';
 import { TargetManifestPanel } from './TargetManifestPanel';
+import { authFetch } from '../../utils/auth';
+import { buildWsUrl } from '../../utils/session';
+
+type MonitorMode = ChannelId | 'youtube';
+
+const EMPTY_YT_TELEMETRY: TelemetryData = {
+  channel_id: 'drone',
+  cockpit_mode: 'drone',
+  stream_active: false,
+  threat_level: 'GREEN SECTOR',
+  threat_color_hex: '#00FF66',
+  total_objects: 0,
+  hazard_count: 0,
+  neutral_count: 0,
+  fps: 0,
+  ai_fps: 0,
+  latency_ms: 0,
+  heading_deg: 0,
+  cardinal: 'N',
+  turn_rate_dps: 0,
+  detections: [],
+};
 
 interface SpectatorViewProps {
   channelsStatus: Record<ChannelId, ChannelStatusSummary>;
@@ -14,16 +36,129 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
   channelsStatus,
   telemetryByChannel,
 }) => {
-  const [focusedChannel, setFocusedChannel] = useState<ChannelId>('drone');
+  const [monitorMode, setMonitorMode] = useState<MonitorMode>('drone');
   const [compassVisible, setCompassVisible] = useState<boolean>(true);
   const [hudVisible, setHudVisible] = useState<boolean>(true);
 
-  const secondaryChannel: ChannelId = focusedChannel === 'drone' ? 'rov' : 'drone';
+  // Isolated Spectator YouTube AI state
+  const [ytUrl, setYtUrl] = useState<string>('');
+  const [ytAiMode, setYtAiMode] = useState<ChannelId>('drone');
+  const [ytStreaming, setYtStreaming] = useState<boolean>(false);
+  const [ytLoading, setYtLoading] = useState<boolean>(false);
+  const [ytError, setYtError] = useState<string | null>(null);
+  const [ytTelemetry, setYtTelemetry] = useState<TelemetryData>(EMPTY_YT_TELEMETRY);
+
+  useEffect(() => {
+    authFetch('/api/spectator/youtube/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setYtStreaming(Boolean(data.stream_active));
+        if (data.source_param) setYtUrl(data.source_param);
+        if (data.ai_mode === 'drone' || data.ai_mode === 'rov') setYtAiMode(data.ai_mode);
+        if (data.telemetry) setYtTelemetry(data.telemetry);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (monitorMode !== 'youtube' && !ytStreaming) return;
+    let active = true;
+    let ws: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connect = () => {
+      if (!active) return;
+      ws = new WebSocket(buildWsUrl('/ws/spectator/youtube/telemetry'));
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data && data.threat_level) {
+            setYtTelemetry(data);
+            setYtStreaming(Boolean(data.stream_active));
+          }
+        } catch {
+          // Abaikan pong non-JSON
+        }
+      };
+      ws.onclose = () => {
+        if (active) retryTimer = setTimeout(connect, 2000);
+      };
+      ws.onerror = () => ws?.close();
+    };
+
+    connect();
+    return () => {
+      active = false;
+      if (retryTimer) clearTimeout(retryTimer);
+      if (ws && ws.readyState < WebSocket.CLOSING) ws.close();
+    };
+  }, [monitorMode, ytStreaming]);
+
+  const handleStartYoutube = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ytUrl.trim()) {
+      setYtError('Masukkan URL video atau Live YouTube.');
+      return;
+    }
+    setYtError(null);
+    setYtLoading(true);
+    try {
+      const res = await authFetch('/api/spectator/youtube/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: ytUrl.trim(),
+          ai_mode: ytAiMode,
+          tactical_aux_models: ytAiMode === 'drone',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setYtError(data.detail || data.error || 'Gagal memproses link YouTube.');
+      } else {
+        setYtStreaming(true);
+      }
+    } catch {
+      setYtError('Gagal terhubung ke server.');
+    } finally {
+      setYtLoading(false);
+    }
+  };
+
+  const handleStopYoutube = async () => {
+    setYtLoading(true);
+    setYtError(null);
+    try {
+      await authFetch('/api/spectator/youtube/stop', { method: 'POST' });
+      setYtStreaming(false);
+      setYtTelemetry(EMPTY_YT_TELEMETRY);
+    } catch {
+      setYtError('Gagal menghentikan stream YouTube.');
+    } finally {
+      setYtLoading(false);
+    }
+  };
+
+  const focusedChannel: ChannelId = monitorMode === 'rov' ? 'rov' : 'drone';
+  const secondaryChannel: ChannelId =
+    monitorMode === 'youtube'
+      ? (channelsStatus.drone?.stream_active || !channelsStatus.rov?.stream_active ? 'drone' : 'rov')
+      : focusedChannel === 'drone'
+      ? 'rov'
+      : 'drone';
+
   const focusedStatus = channelsStatus[focusedChannel];
   const secondaryStatus = channelsStatus[secondaryChannel];
-  const activeTelemetry = telemetryByChannel[focusedChannel] || focusedStatus.telemetry;
+  const activeTelemetry =
+    monitorMode === 'youtube'
+      ? ytTelemetry
+      : telemetryByChannel[focusedChannel] || focusedStatus.telemetry;
 
-  const isFocusedStreaming = focusedStatus?.stream_active || activeTelemetry?.stream_active || false;
+  const isFocusedStreaming: boolean =
+    monitorMode === 'youtube'
+      ? ytStreaming || Boolean(ytTelemetry.stream_active)
+      : Boolean(focusedStatus?.stream_active || activeTelemetry?.stream_active);
   const isSecondaryStreaming = secondaryStatus?.stream_active || false;
 
   const effectiveHeading = isFocusedStreaming ? (activeTelemetry.heading_deg ?? 0) : 0;
@@ -31,7 +166,7 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
   const effectiveTurnRate = isFocusedStreaming ? (activeTelemetry.turn_rate_dps ?? 0) : 0;
 
   const handleSwapChannel = () => {
-    setFocusedChannel(secondaryChannel);
+    setMonitorMode(secondaryChannel);
   };
 
   return (
@@ -39,21 +174,21 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
       {/* Main Stage Spectator */}
       <div className="flex-1 min-h-[300px] sm:min-h-[400px] lg:min-h-0 lg:h-full flex flex-col relative overflow-hidden bg-black">
         {/* Quick Switch Bar di atas stage agar tidak menabrak Compass Ribbon */}
-        <div className="h-11 bg-slate-900 border-b border-slate-800 px-3 flex items-center justify-between gap-2 z-20 shrink-0">
+        <div className="min-h-11 bg-slate-900 border-b border-slate-800 px-3 py-1 flex flex-wrap items-center justify-between gap-2 z-20 shrink-0">
           <div className="flex items-center space-x-2">
             <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400 hidden sm:inline">
-              Monitor Channel:
+              Monitor:
             </span>
             <div className="flex items-center bg-slate-950 p-0.5 rounded border border-slate-800">
               {(['drone', 'rov'] as ChannelId[]).map((cid) => {
-                const isActive = focusedChannel === cid;
+                const isActive = monitorMode === cid;
                 const isLive = channelsStatus[cid]?.stream_active;
                 return (
                   <button
                     key={cid}
                     type="button"
-                    onClick={() => setFocusedChannel(cid)}
-                    className={`flex items-center space-x-1.5 px-3 py-1.5 rounded text-xs font-mono font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan ${
+                    onClick={() => setMonitorMode(cid)}
+                    className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded text-xs font-mono font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan ${
                       isActive
                         ? cid === 'drone'
                           ? 'bg-emerald-600 text-white'
@@ -70,12 +205,34 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => setMonitorMode('youtube')}
+                className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded text-xs font-mono font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan ${
+                  monitorMode === 'youtube'
+                    ? 'bg-rose-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    ytStreaming ? 'bg-signal-green animate-pulse' : 'bg-slate-600'
+                  }`}
+                />
+                <span>YOUTUBE AI</span>
+              </button>
             </div>
           </div>
 
           <div className="flex items-center space-x-2 text-[11px] font-mono">
             <span className="hidden md:inline text-slate-400">
-              {focusedStatus?.owner_label ? `Op: ${focusedStatus.owner_label}` : 'Belum ada Operator'}
+              {monitorMode === 'youtube'
+                ? ytStreaming
+                  ? `YouTube (${ytAiMode.toUpperCase()})`
+                  : 'Mode Input YouTube'
+                : focusedStatus?.owner_label
+                ? `Op: ${focusedStatus.owner_label}`
+                : 'Belum ada Operator'}
             </span>
             <span
               className="px-2 py-0.5 rounded font-bold uppercase border"
@@ -90,15 +247,75 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
           </div>
         </div>
 
+        {/* Panel Input YouTube AI langsung di Dashboard Spectator */}
+        {monitorMode === 'youtube' && (
+          <form
+            onSubmit={handleStartYoutube}
+            className="bg-slate-900/95 border-b border-slate-800 px-3 py-2 flex flex-wrap items-center gap-2 z-20 shrink-0"
+          >
+            <input
+              type="url"
+              value={ytUrl}
+              onChange={(e) => setYtUrl(e.target.value)}
+              placeholder="Tempel link video atau YouTube Live (https://youtube.com/...)"
+              className="flex-1 min-w-[210px] bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-signal-cyan"
+            />
+            <div className="flex items-center bg-slate-950 p-0.5 rounded border border-slate-800 text-[11px] font-mono">
+              {(['drone', 'rov'] as ChannelId[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setYtAiMode(m)}
+                  className={`px-2 py-1 rounded uppercase font-semibold transition-colors ${
+                    ytAiMode === m ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <button
+              type="submit"
+              disabled={ytLoading}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-semibold disabled:opacity-50"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{ytLoading ? 'Memuat...' : ytStreaming ? 'Ganti Link' : 'Proses AI'}</span>
+            </button>
+            {ytStreaming && (
+              <button
+                type="button"
+                disabled={ytLoading}
+                onClick={handleStopYoutube}
+                className="flex items-center space-x-1.5 px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-semibold disabled:opacity-50"
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>Stop</span>
+              </button>
+            )}
+            {ytError && (
+              <span className="w-full text-[11px] font-mono text-rose-400">{ytError}</span>
+            )}
+          </form>
+        )}
+
         {/* Video Viewport */}
         <div className="flex-1 relative flex items-center justify-center overflow-hidden">
-          <RemoteStreamCanvas channelId={focusedChannel} mode="main" />
+          <RemoteStreamCanvas
+            channelId={focusedChannel}
+            mode="main"
+            wsPath={monitorMode === 'youtube' ? '/ws/spectator/youtube/view' : undefined}
+          />
 
           {hudVisible && (
             <div className="absolute top-3 left-3 bg-slate-900/85 border border-slate-700/70 px-2.5 py-1 rounded text-[11px] font-mono text-slate-200 flex items-center space-x-2 z-10 pointer-events-none">
               <span className={`w-2 h-2 rounded-full ${isFocusedStreaming ? 'bg-signal-green' : 'bg-slate-500'}`} />
               <span className="font-semibold uppercase">
-                {focusedChannel === 'drone' ? 'FEED DRONE' : 'FEED ROV'}
+                {monitorMode === 'youtube'
+                  ? `YOUTUBE AI (${ytAiMode.toUpperCase()})`
+                  : focusedChannel === 'drone'
+                  ? 'FEED DRONE'
+                  : 'FEED ROV'}
               </span>
               <span className="text-slate-500">|</span>
               <span className="text-slate-300 font-telemetry">{activeTelemetry.fps.toFixed(1)} FPS</span>
@@ -168,12 +385,12 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
           {(['drone', 'rov'] as ChannelId[]).map((cid) => {
             const st = channelsStatus[cid];
             const tel = telemetryByChannel[cid] || st.telemetry;
-            const selected = focusedChannel === cid;
+            const selected = monitorMode === cid;
             return (
               <button
                 key={cid}
                 type="button"
-                onClick={() => setFocusedChannel(cid)}
+                onClick={() => setMonitorMode(cid)}
                 className={`p-2.5 rounded border text-left font-mono transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan ${
                   selected
                     ? 'bg-slate-800 border-signal-cyan text-white'

@@ -11,6 +11,7 @@ Deskripsi:
         * Drone FPV
 """
 
+import os
 import cv2
 import threading
 import numpy as np
@@ -66,6 +67,14 @@ class TacticalDetector:
                 self.device = "cpu"
         else:
             self.device = device
+
+        if self.device == "cpu" and TORCH_AVAILABLE:
+            try:
+                cpu_cnt = os.cpu_count() or 2
+                if cpu_cnt > 1:
+                    torch.set_num_threads(max(1, min(4, cpu_cnt - 1)))
+            except Exception:
+                pass
 
         self.model = None
         self.model_loaded = False

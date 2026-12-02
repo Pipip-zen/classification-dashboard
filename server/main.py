@@ -200,6 +200,58 @@ async def websocket_browser_ingest(
             ch.release(sid)
 
 
+async def _serve_view_ws(websocket: WebSocket, worker: Any, is_pip: bool = False):
+    """Stream JPEG teranotasi dengan 1-in-flight ACK pacing agar buffer jaringan tidak menumpuk."""
+    await websocket.accept()
+    min_interval = 0.22 if is_pip else 0.025
+    last_seq = -1
+    last_sent_at = 0.0
+    ack_event = asyncio.Event()
+    ack_event.set()
+    client_uses_ack = False
+
+    async def _send_frames():
+        nonlocal last_seq, last_sent_at
+        while True:
+            if client_uses_ack:
+                try:
+                    await asyncio.wait_for(ack_event.wait(), timeout=0.45)
+                except asyncio.TimeoutError:
+                    pass
+            now = time.monotonic()
+            if worker.frame_seq != last_seq and (now - last_sent_at) >= min_interval:
+                frame_bytes = worker.get_latest_frame(pip=is_pip)
+                last_seq = worker.frame_seq
+                last_sent_at = now
+                if client_uses_ack:
+                    ack_event.clear()
+                await websocket.send_bytes(frame_bytes)
+            await asyncio.sleep(0.015)
+
+    async def _watch_disconnect():
+        nonlocal client_uses_ack
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            if msg.get("text") == "ack":
+                client_uses_ack = True
+                ack_event.set()
+
+    send_task = asyncio.create_task(_send_frames())
+    recv_task = asyncio.create_task(_watch_disconnect())
+    try:
+        _, pending = await asyncio.wait(
+            [send_task, recv_task],
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+    except (WebSocketDisconnect, Exception):
+        send_task.cancel()
+        recv_task.cancel()
+
+
 @app.websocket("/ws/view/{channel_id}")
 async def websocket_spectator_view(
     websocket: WebSocket,
@@ -220,42 +272,33 @@ async def websocket_spectator_view(
         await websocket.close(code=4003)
         return
 
-    await websocket.accept()
     worker = stream_worker.get_worker(cid)
-    is_pip = mode.lower() == "pip"
-    min_interval = 0.22 if is_pip else 0.03
-    last_seq = -1
-    last_sent_at = 0.0
+    await _serve_view_ws(websocket, worker, is_pip=(mode.lower() == "pip"))
 
-    async def _send_frames():
-        nonlocal last_seq, last_sent_at
-        while True:
-            now = time.monotonic()
-            if worker.frame_seq != last_seq and (now - last_sent_at) >= min_interval:
-                frame_bytes = worker.get_latest_frame(pip=is_pip)
-                last_seq = worker.frame_seq
-                last_sent_at = now
-                await websocket.send_bytes(frame_bytes)
-            await asyncio.sleep(0.02)
 
-    async def _watch_disconnect():
-        while True:
-            msg = await websocket.receive()
-            if msg.get("type") == "websocket.disconnect":
-                break
+@app.websocket("/ws/spectator/youtube/view")
+async def websocket_spectator_yt_view(
+    websocket: WebSocket,
+    token: Optional[str] = Query(default=None),
+):
+    """Mengirim frame JPEG hasil pemrosesan AI YouTube di dashboard Spectator."""
+    user = await _authenticate_ws(websocket, token)
+    if user is None:
+        return
+    worker = stream_worker.get_worker("spectator_yt")
+    await _serve_view_ws(websocket, worker, is_pip=False)
 
-    send_task = asyncio.create_task(_send_frames())
-    recv_task = asyncio.create_task(_watch_disconnect())
-    try:
-        _, pending = await asyncio.wait(
-            [send_task, recv_task],
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
-    except (WebSocketDisconnect, Exception):
-        send_task.cancel()
-        recv_task.cancel()
+
+@app.websocket("/ws/spectator/youtube/telemetry")
+async def websocket_spectator_yt_telemetry(
+    websocket: WebSocket,
+    token: Optional[str] = Query(default=None),
+):
+    """Mengirim telemetri deteksi AI untuk stream YouTube dashboard Spectator."""
+    user = await _authenticate_ws(websocket, token)
+    if user is None:
+        return
+    await _serve_telemetry_ws(websocket, channel_id="spectator_yt")
 
 
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"

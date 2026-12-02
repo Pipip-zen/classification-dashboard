@@ -118,8 +118,16 @@ class OrientationEstimator:
         dt = max(1e-4, now - self.last_timestamp)
         self.last_timestamp = now
 
-        curr_gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+        orig_h, orig_w = frame_bgr.shape[:2]
+        if orig_w > 320:
+            scale = 320.0 / float(orig_w)
+            proc_frame = cv2.resize(frame_bgr, (320, max(2, int(orig_h * scale))), interpolation=cv2.INTER_AREA)
+        else:
+            proc_frame = frame_bgr
+
+        curr_gray = cv2.cvtColor(proc_frame, cv2.COLOR_BGR2GRAY)
         h, w = curr_gray.shape[:2]
+        effective_deadband = self.noise_deadband_px * (float(w) / max(1.0, float(orig_w)))
 
         tracked_count = 0
 
@@ -160,7 +168,7 @@ class OrientationEstimator:
                 median_dx = float(np.median(dx_list))
 
                 # Filter deadband noise kecil getaran kamera
-                if abs(median_dx) > self.noise_deadband_px:
+                if abs(median_dx) > effective_deadband:
                     # Konversi piksel ke derajat sudut
                     delta_yaw_deg = - (median_dx / float(w)) * self.hfov_deg
                     self.current_heading_deg = (self.current_heading_deg + delta_yaw_deg) % 360.0

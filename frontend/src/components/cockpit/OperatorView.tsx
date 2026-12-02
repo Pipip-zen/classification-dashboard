@@ -92,9 +92,11 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
   const localFileUrlRef = useRef<string | null>(null);
   const ingestWsRef = useRef<WebSocket | null>(null);
   const pumpTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const [localVideoDims, setLocalVideoDims] = useState<{ w: number; h: number }>({ w: 960, h: 540 });
+  const encodingRef = useRef<boolean>(false);
+  const [localVideoDims, setLocalVideoDims] = useState<{ w: number; h: number }>({ w: 800, h: 450 });
 
   const cleanupBrowserIngest = useCallback(() => {
+    encodingRef.current = false;
     if (pumpTimerRef.current) {
       clearInterval(pumpTimerRef.current);
       pumpTimerRef.current = null;
@@ -347,9 +349,9 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
     ws.onopen = () => {
       setIsStreaming(true);
       pumpTimerRef.current = setInterval(() => {
-        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN || encodingRef.current) return;
         // Lewati frame jika buffer WebSocket masih padat agar latensi tidak menumpuk
-        if (ws.bufferedAmount > 256 * 1024) return;
+        if (ws.bufferedAmount > 64 * 1024) return;
 
         const vid = localVideoRef.current;
         const canvas = captureCanvasRef.current;
@@ -357,8 +359,8 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
           return;
         }
 
-        const maxW = 960;
-        const maxH = 540;
+        const maxW = 800;
+        const maxH = 450;
         const scale = Math.min(1, maxW / vid.videoWidth, maxH / vid.videoHeight);
         const tw = Math.max(2, Math.round(vid.videoWidth * scale));
         const th = Math.max(2, Math.round(vid.videoHeight * scale));
@@ -372,16 +374,18 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         ctx.drawImage(vid, 0, 0, tw, th);
+        encodingRef.current = true;
         canvas.toBlob(
           (blob) => {
-            if (blob && ws.readyState === WebSocket.OPEN) {
+            encodingRef.current = false;
+            if (blob && ws.readyState === WebSocket.OPEN && ws.bufferedAmount <= 128 * 1024) {
               ws.send(blob);
             }
           },
           'image/jpeg',
-          0.72
+          0.65
         );
-      }, 66);
+      }, 75);
     };
 
     ws.onmessage = (event) => {
