@@ -5,6 +5,7 @@ import { authFetch } from '../utils/auth';
 export const DatasetView: React.FC = () => {
   const [classes, setClasses] = useState<any[]>([]);
   const [summary, setSummary] = useState<any | null>(null);
+  const [savingId, setSavingId] = useState<number | null>(null);
 
   useEffect(() => {
     authFetch('/api/dataset/taxonomy')
@@ -19,6 +20,29 @@ export const DatasetView: React.FC = () => {
       .then(data => setSummary(data))
       .catch(err => console.error("Error fetching dataset summary:", err));
   }, []);
+
+  const handleToggleClass = async (classId: number, currentEnabled: boolean) => {
+    const nextEnabled = !currentEnabled;
+    setSavingId(classId);
+    setClasses(prev => prev.map(c => (c.class_id === classId ? { ...c, enabled: nextEnabled } : c)));
+    try {
+      const res = await authFetch('/api/dataset/class-toggles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ class_id: classId, enabled: nextEnabled }),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+    } catch (err) {
+      console.error('Gagal mengubah toggle kelas:', err);
+      setClasses(prev => prev.map(c => (c.class_id === classId ? { ...c, enabled: currentEnabled } : c)));
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const activeCount = classes.filter(c => c.enabled !== false).length;
 
   return (
     <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-5">
@@ -64,51 +88,73 @@ export const DatasetView: React.FC = () => {
 
       {/* Grid 8 Kelas Taksonomi */}
       <div className="bg-slate-900 p-4 rounded border border-slate-800 space-y-3">
-        <h2 className="text-xs font-mono font-bold text-slate-300 uppercase tracking-wider">
-          Daftar Taksonomi 8 Kelas Sensorik
-        </h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-mono font-bold text-slate-300 uppercase tracking-wider">
+            Daftar Taksonomi 8 Kelas Sensorik
+          </h2>
+          <span className="text-[11px] font-mono text-slate-400">
+            Deteksi Aktif: <b className="text-signal-green">{activeCount}/{classes.length || 8}</b>
+          </span>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {classes.map((cls) => (
-            <div 
-              key={cls.class_id}
-              className="bg-slate-950 p-3 rounded border border-slate-800 flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    <span 
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: cls.color_hex }}
-                    />
-                    <span className="font-mono font-bold text-xs text-white">
-                      {cls.display}
-                    </span>
+          {classes.map((cls) => {
+            const isEnabled = cls.enabled !== false;
+            return (
+              <div 
+                key={cls.class_id}
+                className={`bg-slate-950 p-3 rounded border flex flex-col justify-between transition-opacity ${
+                  isEnabled ? 'border-slate-800' : 'border-slate-800/50 opacity-55'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center space-x-2 min-w-0">
+                      <span 
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: cls.color_hex }}
+                      />
+                      <span className="font-mono font-bold text-xs text-white truncate">
+                        {cls.display}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingId === cls.class_id}
+                      onClick={() => handleToggleClass(cls.class_id, isEnabled)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors shrink-0 ${
+                        isEnabled
+                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/25'
+                          : 'bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      {isEnabled ? 'ON' : 'OFF'}
+                    </button>
                   </div>
-                  <span className="font-mono text-[11px] text-slate-500 font-telemetry">ID #{cls.class_id}</span>
+
+                  <div className="mt-1.5 flex items-center justify-between text-xs font-mono text-slate-400">
+                    <span>{cls.threat_label}</span>
+                    <span className="text-[11px] text-slate-500 font-telemetry">ID #{cls.class_id}</span>
+                  </div>
                 </div>
 
-                <div className="mt-1.5 text-xs font-mono text-slate-400">
-                  {cls.threat_label}
+                <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-400">
+                    Domain: <b className="text-slate-300">{cls.domain}</b>
+                  </span>
+                  <span 
+                    className="px-2 py-0.5 rounded text-[10px] font-semibold"
+                    style={{
+                      backgroundColor: `${cls.color_hex}20`,
+                      color: cls.color_hex
+                    }}
+                  >
+                    {cls.threat}
+                  </span>
                 </div>
               </div>
-
-              <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono">
-                <span className="text-slate-400">
-                  Domain: <b className="text-slate-300">{cls.domain}</b>
-                </span>
-                <span 
-                  className="px-2 py-0.5 rounded text-[10px] font-semibold"
-                  style={{
-                    backgroundColor: `${cls.color_hex}20`,
-                    color: cls.color_hex
-                  }}
-                >
-                  {cls.threat}
-                </span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

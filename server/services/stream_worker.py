@@ -349,6 +349,7 @@ class ChannelWorker:
                 tracker=self.channel.tracker,
                 conf_threshold=self.channel.confidence_gate,
                 enable_aux_models=run_aux_now,
+                disabled_class_ids=state.get_disabled_class_ids(),
             )
             infer_ms = (time.time() - t_start) * 1000.0
 

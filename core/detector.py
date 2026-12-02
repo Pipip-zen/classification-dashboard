@@ -15,7 +15,7 @@ import cv2
 import threading
 import numpy as np
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Set
 
 try:
     from ultralytics import YOLO
@@ -146,7 +146,8 @@ class TacticalDetector:
         enable_dusk: bool = False,
         tracker: Optional[TemporalTracker] = None,
         conf_threshold: Optional[float] = None,
-        enable_aux_models: bool = True
+        enable_aux_models: bool = True,
+        disabled_class_ids: Optional[Set[int]] = None
     ) -> Dict[str, Any]:
         """
         Melakukan inferensi taktis berfokus murni pada Image Classification & Localization.
@@ -157,6 +158,7 @@ class TacticalDetector:
         detections: List[Dict[str, Any]] = []
         active_conf = float(conf_threshold) if conf_threshold is not None else self.conf_threshold
         active_tracker = tracker if tracker is not None else self.tracker
+        disabled_ids = set(disabled_class_ids) if disabled_class_ids else set()
 
         drone_stats = {
             "soldier": 0,
@@ -275,6 +277,9 @@ class TacticalDetector:
                         box_h=box_h,
                         conf=conf
                     )
+
+                if cls_id in disabled_ids:
+                    continue
 
                 raw_candidates.append({
                     "class_id": cls_id,

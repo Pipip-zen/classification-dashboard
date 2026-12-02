@@ -92,7 +92,8 @@ async def analyze_image(
             show_labels=True,
             enable_dusk=dusk_enhancer,
             conf_threshold=confidence_gate,
-            enable_aux_models=enable_aux_models
+            enable_aux_models=enable_aux_models,
+            disabled_class_ids=state.get_disabled_class_ids()
         )
         infer_latency = round((time.time() - t0) * 1000.0, 1)
 
@@ -241,7 +242,8 @@ async def analyze_video(
                 enable_dusk=dusk_enhancer,
                 tracker=video_tracker,
                 conf_threshold=confidence_gate,
-                enable_aux_models=enable_aux_models
+                enable_aux_models=enable_aux_models,
+                disabled_class_ids=state.get_disabled_class_ids()
             )
 
             frame_dets = res.get("detections", [])

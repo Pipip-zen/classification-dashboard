@@ -228,6 +228,7 @@ class AppState:
         self.detector = TacticalDetector(self.model_path)
         self.threat_evaluator = ThreatEvaluator()
         self.operator_pin = os.getenv("OPERATOR_PIN", "1234")
+        self.disabled_class_ids: Set[int] = set()
 
         self.channels: Dict[str, ChannelState] = {
             cid: ChannelState(cid) for cid in VALID_CHANNELS
@@ -242,6 +243,18 @@ class AppState:
         if cid not in self.channels:
             cid = self.active_channel_id
         return self.channels[cid]
+
+    def get_disabled_class_ids(self) -> Set[int]:
+        with self.lock:
+            return set(self.disabled_class_ids)
+
+    def set_class_enabled(self, class_id: int, enabled: bool) -> Set[int]:
+        with self.lock:
+            if enabled:
+                self.disabled_class_ids.discard(class_id)
+            else:
+                self.disabled_class_ids.add(class_id)
+            return set(self.disabled_class_ids)
 
     @property
     def active_channel(self) -> ChannelState:

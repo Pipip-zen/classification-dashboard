@@ -6,10 +6,12 @@ Deskripsi:
 
 import yaml
 from pathlib import Path
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from core.threat_evaluator import ThreatEvaluator
 from server.auth import require_operator_role
+from server.state import state
 
 router = APIRouter(
     prefix="/api/dataset",
@@ -18,10 +20,16 @@ router = APIRouter(
 )
 
 
+class ClassToggleRequest(BaseModel):
+    class_id: int
+    enabled: bool
+
+
 @router.get("/taxonomy")
 def get_taxonomy():
     """Mengambil daftar 8 taksonomi kelas taktis terpadu."""
     tax = ThreatEvaluator.TAXONOMY
+    disabled_ids = state.get_disabled_class_ids()
     res = []
     for cid, info in tax.items():
         res.append({
@@ -33,9 +41,28 @@ def get_taxonomy():
             "threat_label": info["threat_label"],
             "color_hex": info["color_hex"],
             "ref_width_m": info.get("ref_width_m", 1.0),
-            "allowed_modes": list(info.get("allowed_modes", []))
+            "allowed_modes": list(info.get("allowed_modes", [])),
+            "enabled": cid not in disabled_ids,
         })
-    return {"classes": res, "total_classes": len(res)}
+    return {
+        "classes": res,
+        "total_classes": len(res),
+        "disabled_class_ids": sorted(disabled_ids),
+    }
+
+
+@router.post("/class-toggles")
+def update_class_toggle(req: ClassToggleRequest):
+    """Mengaktifkan atau menonaktifkan deteksi untuk kelas taksonomi utama (0..7)."""
+    if req.class_id not in ThreatEvaluator.TAXONOMY:
+        raise HTTPException(status_code=400, detail=f"class_id {req.class_id} tidak valid.")
+    disabled_ids = state.set_class_enabled(req.class_id, req.enabled)
+    return {
+        "success": True,
+        "class_id": req.class_id,
+        "enabled": req.enabled,
+        "disabled_class_ids": sorted(disabled_ids),
+    }
 
 
 @router.get("/summary")
