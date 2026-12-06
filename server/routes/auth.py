@@ -8,7 +8,12 @@ from typing import Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from server.auth import authenticate_credentials, create_access_token, get_current_user
+from server.auth import (
+    authenticate_credentials,
+    create_access_token,
+    get_current_user,
+    is_rov_operator_enabled,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -23,6 +28,11 @@ def login(req: LoginRequest):
     user = authenticate_credentials(req.username, req.password)
     if user is None:
         raise HTTPException(status_code=401, detail="Username atau password salah.")
+    if user["role"] == "rov" and not is_rov_operator_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Akses dashboard operator ROV dinonaktifkan. Gunakan akun Spectator untuk monitoring.",
+        )
 
     access_token = create_access_token(user)
     return {

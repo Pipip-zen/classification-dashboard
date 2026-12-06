@@ -21,6 +21,15 @@ from fastapi import Depends, Header, Query, HTTPException
 VALID_ROLES = ("drone", "rov", "spectator")
 TOKEN_TTL_SECONDS = 12 * 3600
 
+def is_rov_operator_enabled() -> bool:
+    """Cek apakah akun operator ROV boleh mengakses dashboard."""
+    return os.getenv("ROV_OPERATOR_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+
+def is_role_enabled(role: str) -> bool:
+    if role == "rov":
+        return is_rov_operator_enabled()
+    return True
+
 
 def _get_auth_secret() -> bytes:
     return os.getenv("AUTH_SECRET", "vanguard-tactical-gcs-dev-secret-change-me").encode("utf-8")
@@ -93,6 +102,8 @@ def verify_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
             return None
         if payload.get("role") not in VALID_ROLES:
             return None
+        if not is_role_enabled(payload["role"]):
+            return None
         return {
             "username": payload["sub"],
             "role": payload["role"],
@@ -128,16 +139,26 @@ def get_current_user(
 
 
 def require_operator_role(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    if user["role"] == "rov" and not is_rov_operator_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Akses dashboard operator ROV dinonaktifkan. Gunakan akun Spectator untuk monitoring.",
+        )
     if user["role"] not in ("drone", "rov"):
         raise HTTPException(
             status_code=403,
-            detail="Akses ditolak: fitur ini hanya untuk Admin Drone atau Admin ROV.",
+            detail="Akses ditolak: fitur ini hanya untuk operator aktif.",
         )
     return user
 
 
 def ensure_channel_operator(channel_id: str, user: Dict[str, Any]) -> None:
     cid = channel_id.lower()
+    if user["role"] == "rov" and not is_rov_operator_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Akses dashboard operator ROV dinonaktifkan. Gunakan akun Spectator untuk monitoring.",
+        )
     if user["role"] != cid:
         raise HTTPException(
             status_code=403,

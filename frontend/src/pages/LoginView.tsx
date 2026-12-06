@@ -51,7 +51,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
             <Lock className="w-4 h-4 text-slate-400" />
           </div>
           <p className="text-xs text-slate-400">
-            Masuk dengan akun peran Anda (Admin Drone, Admin ROV, atau Spectator).
+            Masuk dengan akun peran Anda.
           </p>
         </div>
 
@@ -75,7 +75,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="drone / rov / spectator"
+              placeholder="Username akun"
               className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded px-3 py-2 text-xs text-white focus:border-signal-cyan focus:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan"
             />
           </div>
