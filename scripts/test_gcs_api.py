@@ -11,6 +11,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+# Akun ROV dinonaktifkan secara default di production. Test suite ini menguji
+# jalur operator ROV, jadi flag harus aktif sebelum app diimpor.
+os.environ["ROV_OPERATOR_ENABLED"] = "true"
+
 import numpy as np
 import cv2
 from fastapi.testclient import TestClient
@@ -74,7 +78,21 @@ def run_tests():
 
         drone_status = client.get("/api/channels/status", headers=drone_auth["headers"])
         assert set(drone_status.json()["channels"].keys()) == {"drone"}
-        print("[3/13] Strict RBAC API Guards (Drone/ROV/Spectator Isolation): [OK]")
+
+        # Kill switch ROV: login ditolak, token lama tidak lagi sah, role lain tetap jalan.
+        previous_rov_flag = os.environ.get("ROV_OPERATOR_ENABLED")
+        os.environ["ROV_OPERATOR_ENABLED"] = "false"
+        try:
+            disabled_login = client.post("/api/auth/login", json={"username": rov_user, "password": rov_pass})
+            assert disabled_login.status_code == 403, disabled_login.text
+            assert client.get("/api/channels/status", headers=rov_auth["headers"]).status_code == 401
+            assert client.get("/api/channels/status", headers=drone_auth["headers"]).status_code == 200
+        finally:
+            if previous_rov_flag is None:
+                os.environ.pop("ROV_OPERATOR_ENABLED", None)
+            else:
+                os.environ["ROV_OPERATOR_ENABLED"] = previous_rov_flag
+        print("[3/13] Strict RBAC API Guards (Drone/ROV/Spectator Isolation + ROV Kill Switch): [OK]")
 
         # 4. Taxonomy & Sources (Operator Role)
         res = client.get("/api/dataset/taxonomy", headers=drone_auth["headers"])
