@@ -1,7 +1,7 @@
 """
 Module: server/routes/stream.py
 Deskripsi:
-    Router FastAPI multi-channel ('drone' dan 'rov') dengan pengaman otorisasi RBAC:
+    Router FastAPI multi-channel ('drone', 'drone2', dan 'rov') dengan pengaman otorisasi RBAC:
     - Kendali stream, config, lock, dan kalibrasi kompas khusus pemilik peran channel
     - Monitoring feed dan status terbuka untuk Spectator serta pemilik channel
 """
@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from server.state import state, ChannelState, VALID_CHANNELS
+from server.state import state, ChannelState, VALID_CHANNELS, AI_MODES
 from server.services.stream_worker import stream_worker
 from server.auth import (
     get_current_user,
@@ -71,7 +71,7 @@ class SpectatorYoutubeStartRequest(BaseModel):
 def _get_valid_channel(channel_id: str) -> ChannelState:
     cid = channel_id.lower()
     if cid not in VALID_CHANNELS:
-        raise HTTPException(status_code=404, detail=f"Channel '{channel_id}' tidak valid. Gunakan 'drone' atau 'rov'.")
+        raise HTTPException(status_code=404, detail=f"Channel '{channel_id}' tidak valid. Gunakan 'drone', 'drone2', atau 'rov'.")
     return state.get_channel(cid)
 
 
@@ -294,7 +294,7 @@ def get_spectator_youtube_status(user: Dict[str, Any] = Depends(get_current_user
     """Status worker YouTube AI independen pada dashboard Spectator."""
     ch = state.get_channel("spectator_yt")
     summary = ch.status_summary()
-    summary["ai_mode"] = ch.cockpit_mode if ch.cockpit_mode in VALID_CHANNELS else "drone"
+    summary["ai_mode"] = ch.cockpit_mode if ch.cockpit_mode in AI_MODES else "drone"
     return summary
 
 
@@ -305,7 +305,7 @@ def start_spectator_youtube(
 ):
     """Memulai ekstraksi & pemrosesan AI link YouTube terisolasi di dashboard Spectator."""
     ai_mode = req.ai_mode.lower()
-    if ai_mode not in VALID_CHANNELS:
+    if ai_mode not in AI_MODES:
         raise HTTPException(status_code=400, detail="ai_mode harus 'drone' atau 'rov'.")
     clean_url = req.url.strip()
     if not clean_url:
@@ -330,7 +330,7 @@ def start_spectator_youtube(
 def stop_spectator_youtube(user: Dict[str, Any] = Depends(get_current_user)):
     """Menghentikan pemrosesan stream YouTube AI pada dashboard Spectator."""
     ch = state.get_channel("spectator_yt")
-    prev_mode = ch.cockpit_mode if ch.cockpit_mode in VALID_CHANNELS else "drone"
+    prev_mode = ch.cockpit_mode if ch.cockpit_mode in AI_MODES else "drone"
     stream_worker.stop_stream(channel_id="spectator_yt")
     ch.cockpit_mode = prev_mode
     return {"success": True, "channel_id": "spectator_yt", "ai_mode": prev_mode}

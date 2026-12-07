@@ -1,5 +1,5 @@
-export type ChannelId = "drone" | "rov";
-export type UserRole = "drone" | "rov" | "spectator";
+export type ChannelId = "drone" | "drone2" | "rov";
+export type UserRole = "drone" | "drone2" | "rov" | "spectator";
 
 export interface AuthUser {
   username: string;

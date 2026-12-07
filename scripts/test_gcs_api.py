@@ -1,6 +1,6 @@
 """
 Verification Script: Test Tactical GCS API Endpoints, RBAC Auth & Single-Port React
-Menguji login 3 akun, otorisasi role-based, streaming dual-channel, dan static serving.
+    Menguji login 4 akun, otorisasi role-based, streaming multi-channel, dan static serving.
 """
 
 import os
@@ -34,11 +34,13 @@ def _login(client: TestClient, username: str, password: str) -> dict:
 
 def run_tests():
     print("=" * 64)
-    print("TESTING TACTICAL GCS FASTAPI, 3-ROLE AUTH RBAC & DUAL-CHANNEL")
+    print("TESTING TACTICAL GCS FASTAPI, 4-ROLE AUTH RBAC & MULTI-CHANNEL")
     print("=" * 64)
 
     drone_user = os.getenv("DRONE_USERNAME", "drone")
     drone_pass = os.getenv("DRONE_PASSWORD", "drone123")
+    drone2_user = os.getenv("DRONE2_USERNAME", "drone2")
+    drone2_pass = os.getenv("DRONE2_PASSWORD", "drone2123")
     rov_user = os.getenv("ROV_USERNAME", "rov")
     rov_pass = os.getenv("ROV_PASSWORD", "rov123")
     spec_user = os.getenv("SPECTATOR_USERNAME", "spectator")
@@ -53,20 +55,24 @@ def run_tests():
         assert client.get("/api/dataset/taxonomy").status_code == 401
         print(f"[1/13] System Health & Unauth 401 Guard: {data['status']} | {data['ai_model']['device_name']} [OK]")
 
-        # 2. Login 3 Akun & Tolak Password Salah
+        # 2. Login 4 Akun & Tolak Password Salah
         bad_login = client.post("/api/auth/login", json={"username": drone_user, "password": "wrong"})
         assert bad_login.status_code == 401
         drone_auth = _login(client, drone_user, drone_pass)
+        drone2_auth = _login(client, drone2_user, drone2_pass)
         rov_auth = _login(client, rov_user, rov_pass)
         spec_auth = _login(client, spec_user, spec_pass)
         assert drone_auth["user"]["role"] == "drone"
+        assert drone2_auth["user"]["role"] == "drone2"
         assert rov_auth["user"]["role"] == "rov"
         assert spec_auth["user"]["role"] == "spectator"
-        print("[2/13] 3-Account Login (Admin Drone, Admin ROV, Spectator): [OK]")
+        print("[2/13] 4-Account Login (Admin Drone, Admin Drone 2, Admin ROV, Spectator): [OK]")
 
         # 3. Strict RBAC Enforcement
         assert client.post("/api/channels/rov/start", json={"source_type": "testbench", "source_param": "rov_underwater_patrol.mp4"}, headers=drone_auth["headers"]).status_code == 403
         assert client.post("/api/channels/drone/start", json={"source_type": "testbench", "source_param": "drone_forest_person_patrol.mp4"}, headers=rov_auth["headers"]).status_code == 403
+        assert client.post("/api/channels/drone2/start", json={"source_type": "testbench", "source_param": "drone_forest_person_patrol.mp4"}, headers=drone_auth["headers"]).status_code == 403
+        assert client.post("/api/channels/drone/start", json={"source_type": "testbench", "source_param": "drone_forest_person_patrol.mp4"}, headers=drone2_auth["headers"]).status_code == 403
         assert client.get("/api/dataset/taxonomy", headers=spec_auth["headers"]).status_code == 403
         assert client.get("/api/analysis/samples", headers=spec_auth["headers"]).status_code == 403
         assert client.post("/api/channels/drone/config", json={"confidence_gate": 0.4}, headers=spec_auth["headers"]).status_code == 403
@@ -74,10 +80,16 @@ def run_tests():
 
         spec_status = client.get("/api/channels/status", headers=spec_auth["headers"])
         assert spec_status.status_code == 200
-        assert set(spec_status.json()["channels"].keys()) == {"drone", "rov"}
+        assert set(spec_status.json()["channels"].keys()) == {"drone", "drone2"}
 
         drone_status = client.get("/api/channels/status", headers=drone_auth["headers"])
         assert set(drone_status.json()["channels"].keys()) == {"drone"}
+
+        drone2_status = client.get("/api/channels/status", headers=drone2_auth["headers"])
+        assert set(drone2_status.json()["channels"].keys()) == {"drone2"}
+
+        rov_status = client.get("/api/channels/status", headers=rov_auth["headers"])
+        assert set(rov_status.json()["channels"].keys()) == {"rov"}
 
         # Kill switch ROV: login ditolak, token lama tidak lagi sah, role lain tetap jalan.
         previous_rov_flag = os.environ.get("ROV_OPERATOR_ENABLED")
@@ -92,7 +104,7 @@ def run_tests():
                 os.environ.pop("ROV_OPERATOR_ENABLED", None)
             else:
                 os.environ["ROV_OPERATOR_ENABLED"] = previous_rov_flag
-        print("[3/13] Strict RBAC API Guards (Drone/ROV/Spectator Isolation + ROV Kill Switch): [OK]")
+        print("[3/13] Strict RBAC API Guards (Drone/Drone2/ROV/Spectator Isolation + ROV Kill Switch): [OK]")
 
         # 4. Taxonomy & Sources (Operator Role)
         res = client.get("/api/dataset/taxonomy", headers=drone_auth["headers"])
@@ -157,17 +169,18 @@ def run_tests():
         assert rel.status_code == 200 and rel.json()["success"] is True
         print("[10/13] Channel Lock, Conflict & PIN Takeover: [OK]")
 
-        # 11. Dual-Channel Concurrent Streaming (Admin Drone + Admin ROV + Spectator Verify)
+        # 11. Multi-Channel Concurrent Streaming (Admin Drone + Admin Drone 2 + Spectator Verify)
         s_drone = client.post("/api/channels/drone/start", json={"source_type": "testbench", "source_param": "drone_forest_person_patrol.mp4"}, headers=drone_auth["headers"])
-        s_rov = client.post("/api/channels/rov/start", json={"source_type": "testbench", "source_param": "rov_underwater_patrol.mp4"}, headers=rov_auth["headers"])
-        assert s_drone.json()["success"] is True and s_rov.json()["success"] is True
+        s_drone2 = client.post("/api/channels/drone2/start", json={"source_type": "testbench", "source_param": "drone_forest_person_patrol.mp4"}, headers=drone2_auth["headers"])
+        assert s_drone.json()["success"] is True and s_drone2.json()["success"] is True
 
         st_all = client.get("/api/channels/status", headers=spec_auth["headers"]).json()["channels"]
-        assert st_all["drone"]["stream_active"] is True and st_all["rov"]["stream_active"] is True
+        assert set(st_all.keys()) == {"drone", "drone2"}
+        assert st_all["drone"]["stream_active"] is True and st_all["drone2"]["stream_active"] is True
 
         client.post("/api/channels/drone/stop", headers=drone_auth["headers"])
-        client.post("/api/channels/rov/stop", headers=rov_auth["headers"])
-        print("[11/13] Concurrent Admin Drone + Admin ROV + Spectator Sync: [OK]")
+        client.post("/api/channels/drone2/stop", headers=drone2_auth["headers"])
+        print("[11/13] Concurrent Admin Drone + Admin Drone 2 + Spectator Sync: [OK]")
 
         # 12. WebSocket Unauthorized Rejections
         rejected = False
@@ -185,23 +198,39 @@ def run_tests():
         except Exception:
             wrong_role_rejected = True
         assert wrong_role_rejected, "Spectator must not connect to ingest WebSocket"
+
+        cross_drone_rejected = False
+        try:
+            with client.websocket_connect(f"/ws/ingest/drone2?token={drone_auth['token']}") as ws_cross:
+                ws_cross.receive_json()
+        except Exception:
+            cross_drone_rejected = True
+        assert cross_drone_rejected, "Drone 1 must not connect to Drone 2 ingest WebSocket"
+
+        rov_view_rejected = False
+        try:
+            with client.websocket_connect(f"/ws/view/rov?token={spec_auth['token']}&mode=main") as ws_rov_view:
+                ws_rov_view.receive_bytes()
+        except Exception:
+            rov_view_rejected = True
+        assert rov_view_rejected, "Spectator must not view the ROV channel"
         print("[12/13] WebSocket RBAC Rejections (Unauth & Cross-Role): [OK]")
 
-        # 13. WebSocket Authenticated Ingest (Drone) + Spectator View
-        with client.websocket_connect(f"/ws/ingest/drone?token={drone_auth['token']}&session_id=ws-op-1&source_label=TestWindow") as ws_in:
+        # 13. WebSocket Authenticated Ingest (Drone 2) + Spectator View
+        with client.websocket_connect(f"/ws/ingest/drone2?token={drone2_auth['token']}&session_id=ws-op-2&source_label=TestWindow") as ws_in:
             ready = ws_in.receive_json()
             assert ready["type"] == "ingest_ready"
 
             ws_in.send_bytes(buf.tobytes())
             tel_msg = ws_in.receive_json()
             assert tel_msg["type"] == "telemetry"
-            assert tel_msg["telemetry"]["channel_id"] == "drone"
+            assert tel_msg["telemetry"]["channel_id"] == "drone2"
 
-            with client.websocket_connect(f"/ws/view/drone?token={spec_auth['token']}&mode=main") as ws_view:
+            with client.websocket_connect(f"/ws/view/drone2?token={spec_auth['token']}&mode=main") as ws_view:
                 frame_bytes = ws_view.receive_bytes()
                 assert len(frame_bytes) > 100
 
-        st_after = client.get("/api/channels/status", headers=spec_auth["headers"]).json()["channels"]["drone"]
+        st_after = client.get("/api/channels/status", headers=spec_auth["headers"]).json()["channels"]["drone2"]
         assert st_after["locked"] is False and st_after["stream_active"] is False
         print("[13/13] Authenticated WS Push Ingest + Spectator View + Auto-Unlock: [OK]")
 

@@ -37,7 +37,7 @@ const createDefaultChannelStatus = (channelId: ChannelId): ChannelStatusSummary 
   channel_id: channelId,
   stream_active: false,
   source_type: 'testbench',
-  source_param: channelId === 'drone' ? 'drone_forest_person_patrol.mp4' : 'rov_underwater_patrol.mp4',
+  source_param: channelId === 'rov' ? 'rov_underwater_patrol.mp4' : 'drone_forest_person_patrol.mp4',
   locked: false,
   fps: 0,
   ai_fps: 0,
@@ -55,11 +55,13 @@ export const App: React.FC = () => {
 
   const [telemetryByChannel, setTelemetryByChannel] = useState<Record<ChannelId, TelemetryData>>({
     drone: createDefaultTelemetry('drone'),
+    drone2: createDefaultTelemetry('drone2'),
     rov: createDefaultTelemetry('rov'),
   });
 
   const [channelsStatus, setChannelsStatus] = useState<Record<ChannelId, ChannelStatusSummary>>({
     drone: createDefaultChannelStatus('drone'),
+    drone2: createDefaultChannelStatus('drone2'),
     rov: createDefaultChannelStatus('rov'),
   });
 
@@ -91,7 +93,7 @@ export const App: React.FC = () => {
 
   const handleLogout = async () => {
     const currentRole = authSession?.user?.role;
-    if (currentRole === 'drone' || currentRole === 'rov') {
+    if (currentRole === 'drone' || currentRole === 'drone2' || currentRole === 'rov') {
       const sid = getOperatorSessionId();
       await authFetch(`/api/channels/${currentRole}/release`, {
         method: 'POST',
@@ -124,6 +126,7 @@ export const App: React.FC = () => {
           if (!data?.channels) return;
           setChannelsStatus((prev) => ({
             drone: data.channels.drone || prev.drone,
+            drone2: data.channels.drone2 || prev.drone2,
             rov: data.channels.rov || prev.rov,
           }));
         })
@@ -142,7 +145,7 @@ export const App: React.FC = () => {
     const timers: ReturnType<typeof setTimeout>[] = [];
 
     const subscribedChannels: ChannelId[] =
-      currentRole === 'spectator' ? ['drone', 'rov'] : [currentRole];
+      currentRole === 'spectator' ? ['drone', 'drone2'] : [currentRole];
 
     subscribedChannels.forEach((cid) => {
       const connect = () => {
@@ -194,7 +197,11 @@ export const App: React.FC = () => {
 
   const navbarTelemetry =
     user.role === 'spectator'
-      ? (channelsStatus.drone.stream_active ? telemetryByChannel.drone : telemetryByChannel.rov)
+      ? (channelsStatus.drone.stream_active
+          ? telemetryByChannel.drone
+          : channelsStatus.drone2.stream_active
+            ? telemetryByChannel.drone2
+            : telemetryByChannel.drone)
       : telemetryByChannel[user.role];
 
   return (

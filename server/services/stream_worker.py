@@ -1,7 +1,7 @@
 """
 Module: server/services/stream_worker.py
 Deskripsi:
-    Manajer pipeline video multi-channel ('drone' dan 'rov'):
+    Manajer pipeline video multi-channel ('drone', 'drone2', dan 'rov'):
     - Mode Browser Push: Terima frame JPEG biner via WSS dengan Async Latest-Frame + Box Cache
     - Mode Server Pull: Testbench MP4, RTSP/UDP/SDP, YouTube, TikTok, Webcam
     - Output JPEG resolusi utama & Mini Preview (PiP) terpisah untuk Spectator
@@ -17,11 +17,11 @@ from typing import Optional, Dict, Any, List
 
 from core.stream_capture import StreamCapture
 from core.detector import TacticalDetector
-from server.state import state, ChannelState, VALID_CHANNELS
+from server.state import state, ChannelState, VALID_CHANNELS, CHANNEL_TO_AI_MODE
 
 
 class ChannelWorker:
-    """Worker independen untuk satu channel taktis ('drone' atau 'rov')."""
+    """Worker independen untuk satu channel taktis."""
 
     def __init__(self, channel_id: str, channel_state: ChannelState):
         self.channel_id = channel_id
@@ -259,7 +259,7 @@ class ChannelWorker:
 
     def _ai_mode(self) -> str:
         mode = (self.channel.cockpit_mode or self.channel_id or "drone").lower()
-        return mode if mode in VALID_CHANNELS else "drone"
+        return CHANNEL_TO_AI_MODE.get(mode, "drone")
 
     def push_browser_frame(self, jpeg_bytes: bytes) -> Dict[str, Any]:
         """Menerima frame JPEG biner Operator dengan coalescing latest-frame agar antrean tidak menumpuk."""

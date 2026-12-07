@@ -7,7 +7,16 @@ import { TargetManifestPanel } from './TargetManifestPanel';
 import { authFetch } from '../../utils/auth';
 import { buildWsUrl } from '../../utils/session';
 
-type MonitorMode = ChannelId | 'youtube';
+type MonitorChannel = 'drone' | 'drone2';
+type MonitorMode = MonitorChannel | 'youtube';
+
+const MONITOR_CHANNELS: MonitorChannel[] = ['drone', 'drone2'];
+
+const channelLabel = (channelId: ChannelId): string => {
+  if (channelId === 'drone2') return 'DRONE 2';
+  if (channelId === 'rov') return 'ROV DANAU';
+  return 'DRONE';
+};
 
 const EMPTY_YT_TELEMETRY: TelemetryData = {
   channel_id: 'drone',
@@ -42,7 +51,6 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
 
   // Isolated Spectator YouTube AI state
   const [ytUrl, setYtUrl] = useState<string>('');
-  const [ytAiMode, setYtAiMode] = useState<ChannelId>('drone');
   const [ytStreaming, setYtStreaming] = useState<boolean>(false);
   const [ytLoading, setYtLoading] = useState<boolean>(false);
   const [ytError, setYtError] = useState<string | null>(null);
@@ -55,7 +63,6 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
         if (!data) return;
         setYtStreaming(Boolean(data.stream_active));
         if (data.source_param) setYtUrl(data.source_param);
-        if (data.ai_mode === 'drone' || data.ai_mode === 'rov') setYtAiMode(data.ai_mode);
         if (data.telemetry) setYtTelemetry(data.telemetry);
       })
       .catch(() => {});
@@ -109,8 +116,8 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           url: ytUrl.trim(),
-          ai_mode: ytAiMode,
-          tactical_aux_models: ytAiMode === 'drone',
+          ai_mode: 'drone',
+          tactical_aux_models: true,
         }),
       });
       const data = await res.json();
@@ -140,13 +147,13 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
     }
   };
 
-  const focusedChannel: ChannelId = monitorMode === 'rov' ? 'rov' : 'drone';
+  const focusedChannel: ChannelId = monitorMode === 'youtube' ? 'drone' : monitorMode;
   const secondaryChannel: ChannelId =
     monitorMode === 'youtube'
-      ? (channelsStatus.drone?.stream_active || !channelsStatus.rov?.stream_active ? 'drone' : 'rov')
+      ? (channelsStatus.drone?.stream_active || !channelsStatus.drone2?.stream_active ? 'drone' : 'drone2')
       : focusedChannel === 'drone'
-      ? 'rov'
-      : 'drone';
+        ? 'drone2'
+        : 'drone';
 
   const focusedStatus = channelsStatus[focusedChannel];
   const secondaryStatus = channelsStatus[secondaryChannel];
@@ -180,7 +187,7 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
               Monitor:
             </span>
             <div className="flex items-center bg-slate-950 p-0.5 rounded border border-slate-800">
-              {(['drone', 'rov'] as ChannelId[]).map((cid) => {
+              {MONITOR_CHANNELS.map((cid) => {
                 const isActive = monitorMode === cid;
                 const isLive = channelsStatus[cid]?.stream_active;
                 return (
@@ -190,9 +197,7 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
                     onClick={() => setMonitorMode(cid)}
                     className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded text-xs font-mono font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan ${
                       isActive
-                        ? cid === 'drone'
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-blue-600 text-white'
+                        ? 'bg-emerald-600 text-white'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -201,7 +206,7 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
                         isLive ? 'bg-signal-green animate-pulse' : 'bg-slate-600'
                       }`}
                     />
-                    <span>{cid === 'drone' ? 'DRONE' : 'ROV DANAU'}</span>
+                    <span>{channelLabel(cid)}</span>
                   </button>
                 );
               })}
@@ -228,7 +233,7 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
             <span className="hidden md:inline text-slate-400">
               {monitorMode === 'youtube'
                 ? ytStreaming
-                  ? `YouTube (${ytAiMode.toUpperCase()})`
+                  ? 'YouTube (DRONE)'
                   : 'Mode Input YouTube'
                 : focusedStatus?.owner_label
                 ? `Op: ${focusedStatus.owner_label}`
@@ -260,20 +265,6 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
               placeholder="Tempel link video atau YouTube Live (https://youtube.com/...)"
               className="flex-1 min-w-[210px] bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-signal-cyan"
             />
-            <div className="flex items-center bg-slate-950 p-0.5 rounded border border-slate-800 text-[11px] font-mono">
-              {(['drone', 'rov'] as ChannelId[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setYtAiMode(m)}
-                  className={`px-2 py-1 rounded uppercase font-semibold transition-colors ${
-                    ytAiMode === m ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
             <button
               type="submit"
               disabled={ytLoading}
@@ -312,10 +303,8 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
               <span className={`w-2 h-2 rounded-full ${isFocusedStreaming ? 'bg-signal-green' : 'bg-slate-500'}`} />
               <span className="font-semibold uppercase">
                 {monitorMode === 'youtube'
-                  ? `YOUTUBE AI (${ytAiMode.toUpperCase()})`
-                  : focusedChannel === 'drone'
-                  ? 'FEED DRONE'
-                  : 'FEED ROV'}
+                  ? 'YOUTUBE AI (DRONE)'
+                  : `FEED ${channelLabel(focusedChannel)}`}
               </span>
               <span className="text-slate-500">|</span>
               <span className="text-slate-300 font-telemetry">{activeTelemetry.fps.toFixed(1)} FPS</span>
@@ -348,7 +337,7 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
                     isSecondaryStreaming ? 'bg-signal-green animate-pulse' : 'bg-slate-500'
                   }`}
                 />
-                <span>{secondaryChannel === 'drone' ? 'DRONE' : 'ROV DANAU'}</span>
+                <span>{channelLabel(secondaryChannel)}</span>
               </span>
               <span className="flex items-center space-x-1 text-signal-cyan group-hover:underline">
                 <ArrowLeftRight className="w-3 h-3" />
@@ -382,7 +371,7 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
 
         {/* Ringkasan Status Kedua Channel */}
         <div className="grid grid-cols-2 gap-2">
-          {(['drone', 'rov'] as ChannelId[]).map((cid) => {
+          {MONITOR_CHANNELS.map((cid) => {
             const st = channelsStatus[cid];
             const tel = telemetryByChannel[cid] || st.telemetry;
             const selected = monitorMode === cid;
@@ -398,7 +387,7 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between text-[11px] font-bold">
-                  <span>{cid === 'drone' ? 'DRONE' : 'ROV DANAU'}</span>
+                  <span>{channelLabel(cid)}</span>
                   <Radio
                     className={`w-3.5 h-3.5 ${
                       st.stream_active ? 'text-signal-green' : 'text-slate-600'

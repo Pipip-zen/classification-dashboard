@@ -168,7 +168,12 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             session_id: sessionIdRef.current,
-            owner_label: `Admin ${channelId.toUpperCase()}`,
+            owner_label:
+              channelId === 'rov'
+                ? 'Admin ROV'
+                : channelId === 'drone2'
+                  ? 'Admin Drone 2'
+                  : 'Admin Drone',
             pin: pin || undefined,
           }),
         });
@@ -191,7 +196,12 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         session_id: sid,
-        owner_label: `Admin ${channelId.toUpperCase()}`,
+        owner_label:
+          channelId === 'rov'
+            ? 'Admin ROV'
+            : channelId === 'drone2'
+              ? 'Admin Drone 2'
+              : 'Admin Drone',
       }),
     })
       .then((res) => res.json())
@@ -628,7 +638,7 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
           <div className="absolute top-3 left-3 bg-slate-900/85 border border-slate-700/70 px-2.5 py-1 rounded text-[11px] font-mono text-slate-300 flex items-center space-x-2 z-10 pointer-events-none">
             <span className={`w-2 h-2 rounded-full ${isStreaming ? 'bg-signal-green animate-pulse' : 'bg-slate-500'}`} />
             <span className="font-semibold uppercase">
-              OP {channelId === 'drone' ? 'DRONE' : 'ROV DANAU'}
+              OP {channelId === 'rov' ? 'ROV DANAU' : channelId === 'drone2' ? 'DRONE 2' : 'DRONE'}
             </span>
             <span className="text-slate-500">|</span>
             <span className="text-slate-400">{sourceType.toUpperCase()}</span>
@@ -909,7 +919,7 @@ export const OperatorView: React.FC<OperatorViewProps> = ({
             </div>
 
             <div className="space-y-2 pt-2 border-t border-slate-800">
-              {channelId === 'drone' && (
+              {channelId !== 'rov' && (
                 <button
                   type="button"
                   onClick={() => {

@@ -35,7 +35,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   ];
 
   const roleBadgeStyle =
-    user.role === 'drone'
+    user.role === 'drone' || user.role === 'drone2'
       ? 'bg-emerald-600/20 text-emerald-300 border-emerald-600/50'
       : user.role === 'rov'
         ? 'bg-blue-600/20 text-blue-300 border-blue-600/50'
@@ -43,7 +43,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
 
   const isRoleLive =
     user.role === 'spectator'
-      ? channelsStatus.drone?.stream_active || channelsStatus.rov?.stream_active
+      ? channelsStatus.drone?.stream_active || channelsStatus.drone2?.stream_active
       : channelsStatus[user.role]?.stream_active;
 
   return (

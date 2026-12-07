@@ -15,6 +15,8 @@ services:
       - AUTH_SECRET=${AUTH_SECRET:-vanguard-tactical-gcs-dev-secret-change-me}
       - DRONE_USERNAME=${DRONE_USERNAME:-drone}
       - DRONE_PASSWORD=${DRONE_PASSWORD:-drone123}
+      - DRONE2_USERNAME=${DRONE2_USERNAME:-drone2}
+      - DRONE2_PASSWORD=${DRONE2_PASSWORD:-drone2123}
       - ROV_USERNAME=${ROV_USERNAME:-rov}
       - ROV_PASSWORD=${ROV_PASSWORD:-rov123}
       - ROV_OPERATOR_ENABLED=${ROV_OPERATOR_ENABLED:-false}

@@ -2,7 +2,7 @@
 Module: server/main.py
 Deskripsi:
     Aplikasi utama FastAPI untuk Ground Control Station (GCS) Taktis Multi-Channel:
-    - Otentikasi & RBAC 3 Peran (Admin Drone, Admin ROV, Spectator)
+    - Otentikasi & RBAC 4 Peran (Admin Drone, Admin Drone 2, Admin ROV, Spectator)
     - API RESTful & WebSocket Telemetri per channel (/ws/telemetry/{channel_id})
     - WebSocket Push Ingest untuk browser Operator (/ws/ingest/{channel_id})
     - WebSocket Binary Viewer untuk Spectator (/ws/view/{channel_id})

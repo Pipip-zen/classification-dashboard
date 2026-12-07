@@ -1,7 +1,7 @@
 """
 Module: server/state.py
 Deskripsi:
-    Global state container multi-channel (Drone dan ROV) untuk FastAPI backend:
+    Global state container multi-channel (Drone 1, Drone 2, dan ROV) untuk FastAPI backend:
     - Shared AI Model (TacticalDetector) dengan tracker dan kompas terisolasi per channel
     - Channel Lock & Heartbeat untuk mencegah bentrok antar Operator
     - WebSocket Telemetry Broadcaster per channel & backward-compatible legacy feed
@@ -21,7 +21,9 @@ from core.orientation_estimator import OrientationEstimator
 from core.temporal_tracker import TemporalTracker
 
 
-VALID_CHANNELS = ("drone", "rov")
+VALID_CHANNELS = ("drone", "drone2", "rov")
+AI_MODES = ("drone", "rov")
+CHANNEL_TO_AI_MODE = {"drone": "drone", "drone2": "drone", "rov": "rov"}
 LOCK_TTL_SECONDS = 15.0
 
 
@@ -33,7 +35,7 @@ class ChannelState:
         self.cockpit_mode = channel_id
         self.lock = threading.Lock()
 
-        # Isolasi tracker dan kompas per channel agar pelacakan Drone & ROV tidak tercampur
+        # Isolasi tracker dan kompas per channel agar pelacakan tiap wahana tidak tercampur
         self.tracker = TemporalTracker(iou_threshold=0.35, max_age=15)
         self.distance_estimator = DistanceEstimator()
         self.orientation_estimator = OrientationEstimator()
@@ -48,7 +50,7 @@ class ChannelState:
         self.stream_active: bool = False
         self.source_type: str = "testbench"
         self.source_param: str = (
-            "drone_forest_person_patrol.mp4" if channel_id == "drone" else "rov_underwater_patrol.mp4"
+            "rov_underwater_patrol.mp4" if channel_id == "rov" else "drone_forest_person_patrol.mp4"
         )
         self.current_fps: float = 0.0
         self.ai_fps: float = 0.0

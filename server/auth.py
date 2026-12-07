@@ -2,7 +2,7 @@
 Module: server/auth.py
 Deskripsi:
     Sistem otentikasi dan otorisasi berbasis peran (RBAC) tanpa dependensi eksternal:
-    - 3 Akun Fix: Admin Drone ('drone'), Admin ROV ('rov'), Spectator ('spectator')
+    - 4 Akun Fix: Admin Drone ('drone'), Admin Drone 2 ('drone2'), Admin ROV ('rov'), Spectator ('spectator')
     - Token stateless bertanda tangan HMAC-SHA256 dengan masa berlaku terukur
     - Guard FastAPI untuk membatasi akses REST API dan WebSocket sesuai peran
 """
@@ -18,7 +18,9 @@ from typing import Dict, Any, Optional
 from fastapi import Depends, Header, Query, HTTPException
 
 
-VALID_ROLES = ("drone", "rov", "spectator")
+VALID_ROLES = ("drone", "drone2", "rov", "spectator")
+OPERATOR_ROLES = ("drone", "drone2", "rov")
+SPECTATOR_CHANNELS = ("drone", "drone2")
 TOKEN_TTL_SECONDS = 12 * 3600
 
 def is_rov_operator_enabled() -> bool:
@@ -36,12 +38,17 @@ def _get_auth_secret() -> bytes:
 
 
 def get_configured_accounts() -> Dict[str, Dict[str, str]]:
-    """Membaca konfigurasi 3 akun role dari environment variables."""
+    """Membaca konfigurasi akun role dari environment variables."""
     return {
         os.getenv("DRONE_USERNAME", "drone").strip(): {
             "role": "drone",
             "password": os.getenv("DRONE_PASSWORD", "drone123"),
             "display_name": "Admin Drone",
+        },
+        os.getenv("DRONE2_USERNAME", "drone2").strip(): {
+            "role": "drone2",
+            "password": os.getenv("DRONE2_PASSWORD", "drone2123"),
+            "display_name": "Admin Drone 2",
         },
         os.getenv("ROV_USERNAME", "rov").strip(): {
             "role": "rov",
@@ -144,7 +151,7 @@ def require_operator_role(user: Dict[str, Any] = Depends(get_current_user)) -> D
             status_code=403,
             detail="Akses dashboard operator ROV dinonaktifkan. Gunakan akun Spectator untuk monitoring.",
         )
-    if user["role"] not in ("drone", "rov"):
+    if user["role"] not in OPERATOR_ROLES:
         raise HTTPException(
             status_code=403,
             detail="Akses ditolak: fitur ini hanya untuk operator aktif.",
@@ -167,4 +174,7 @@ def ensure_channel_operator(channel_id: str, user: Dict[str, Any]) -> None:
 
 
 def can_view_channel(channel_id: str, user: Dict[str, Any]) -> bool:
-    return user["role"] in ("spectator", channel_id.lower())
+    cid = channel_id.lower()
+    if user["role"] == "spectator":
+        return cid in SPECTATOR_CHANNELS
+    return user["role"] == cid
